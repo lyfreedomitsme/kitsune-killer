@@ -4,7 +4,7 @@ using System.Net.NetworkInformation;
 using System.Security.Cryptography;
 using System.Text.Json;
 
-namespace ProxyTunnel;
+namespace KitsuneKiller;
 
 sealed record KitFiles(string Config, string Client, string Profile, string Digest)
 {
@@ -123,6 +123,7 @@ sealed class KitConnection
         if (!File.Exists(exe)) throw new InvalidOperationException("Установите компонент Windows «Клиент OpenSSH».");
         var psi = new ProcessStartInfo(exe) {
             WorkingDirectory = Path.GetDirectoryName(files.Config)!, UseShellExecute = false,
+            RedirectStandardInput = true, RedirectStandardOutput = true,
             RedirectStandardError = true, CreateNoWindow = true,
             ArgumentList = { "-v", "-F", files.Config, "-o", "BatchMode=yes", "-o", "ExitOnForwardFailure=yes", "-N", "-T", host }
         };
@@ -137,6 +138,8 @@ sealed class KitConnection
         Stage = "Подключаемся к серверу";
         child.Start();
         ssh = child;
+        child.StandardInput.Close();
+        child.BeginOutputReadLine();
         child.BeginErrorReadLine();
         refresh();
         if (!await listening.Task.WaitAsync(TimeSpan.FromSeconds(35)) || child.HasExited)

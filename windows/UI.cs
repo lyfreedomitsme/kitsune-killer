@@ -2,26 +2,28 @@
 using System.Drawing.Drawing2D;
 using System.Diagnostics;
 
-namespace ProxyTunnel;
+namespace KitsuneKiller;
 
 static class Palette
 {
-    public static readonly Color Green = Color.FromArgb(65, 229, 177);
-    public static readonly Color Red = Color.FromArgb(255, 138, 148);
-    public static readonly Color Orange = Color.FromArgb(255, 191, 117);
-    public static readonly Color Brand = Color.FromArgb(94, 240, 195);
-    public static readonly Color Gray = Color.DarkGray;
-    public static readonly Color Accent = Color.Gainsboro;
-    public static readonly Color Ink = Color.WhiteSmoke;
-    public static readonly Color Sub = Color.Silver;
-    public static readonly Color Canvas = Color.FromArgb(36, 36, 36);
-    public static readonly Color Night = Color.FromArgb(32, 32, 32);
-    public static readonly Color Raised = Color.FromArgb(49, 49, 49);
-    public static readonly Color Line = Color.FromArgb(69, 69, 69);
-    public static readonly Color Mist = Color.FromArgb(207, 207, 207);
-    public static readonly Color Selected = Color.FromArgb(65, 65, 65);
-    public static readonly Color Field = Color.FromArgb(41, 41, 41);
-    public static readonly Color StrongLine = Color.DimGray;
+    public static readonly Color Green = Color.FromArgb(128, 218, 176);
+    public static readonly Color Red = Color.FromArgb(255, 156, 169);
+    public static readonly Color Orange = Color.FromArgb(251, 195, 131);
+    public static readonly Color Brand = Color.FromArgb(195, 166, 255);
+    public static readonly Color BrandHover = Color.FromArgb(216, 197, 255);
+    public static readonly Color BrandPressed = Color.FromArgb(175, 140, 245);
+    public static readonly Color Gray = Color.FromArgb(161, 150, 178);
+    public static readonly Color Accent = Color.FromArgb(211, 191, 255);
+    public static readonly Color Ink = Color.FromArgb(248, 243, 255);
+    public static readonly Color Sub = Color.FromArgb(185, 175, 200);
+    public static readonly Color Canvas = Color.FromArgb(20, 17, 28);
+    public static readonly Color Night = Color.FromArgb(15, 13, 22);
+    public static readonly Color Raised = Color.FromArgb(30, 25, 42);
+    public static readonly Color Line = Color.FromArgb(62, 51, 79);
+    public static readonly Color Mist = Color.FromArgb(222, 211, 239);
+    public static readonly Color Selected = Color.FromArgb(59, 45, 80);
+    public static readonly Color Field = Color.FromArgb(24, 20, 35);
+    public static readonly Color StrongLine = Color.FromArgb(111, 87, 148);
     public static readonly Font Text = new("Segoe UI", 10f);
     public static readonly Font Small = new("Segoe UI", 9.5f);
     public static readonly Font Bold = new("Segoe UI Semibold", 10f);
@@ -67,8 +69,8 @@ static class Ui
     {
         button.FlatStyle = FlatStyle.Flat;
         button.FlatAppearance.BorderColor = primary ? Palette.StrongLine : Palette.Line;
-        button.FlatAppearance.MouseOverBackColor = primary ? Color.DimGray : Palette.Selected;
-        button.FlatAppearance.MouseDownBackColor = button.FlatAppearance.MouseOverBackColor;
+        button.FlatAppearance.MouseOverBackColor = primary ? Palette.StrongLine : Palette.Selected;
+        button.FlatAppearance.MouseDownBackColor = primary ? Palette.Selected : Palette.Line;
         button.BackColor = primary ? Palette.Selected : Palette.Raised;
         button.ForeColor = Palette.Ink;
         button.MinimumSize = new Size(0, 32);
@@ -85,7 +87,7 @@ static class Ui
             WrapContents = false, BackColor = Palette.Raised
         };
         card.Padding = new Padding(14, 8, 14, 9);
-        card.Margin = new Padding(0, 0, 0, 7);
+        card.Margin = new Padding(0, 0, 0, 10);
         if (title.Length > 0)
         {
             var label = L(title, Palette.Header, width: width);
@@ -98,8 +100,8 @@ static class Ui
     public static FlowLayoutPanel Brand()
     {
         var mark = new BrandMark { Margin = new Padding(0, 0, 10, 0) };
-        var name = L("Proxy Tunnel", Palette.Header, Color.White, 184);
-        name.Margin = new Padding(0, 4, 0, 0);
+        var name = L("Kitsune Killer", Palette.Header, Palette.Ink, 220);
+        name.Margin = new Padding(0, 6, 0, 0);
         return Row(mark, name);
     }
 
@@ -195,12 +197,7 @@ sealed class BrandMark : Control
 
     protected override void OnPaint(PaintEventArgs e)
     {
-        var g = e.Graphics;
-        g.SmoothingMode = SmoothingMode.AntiAlias;
-        g.ScaleTransform(Width / 32f, Height / 32f);
-        using var route = new Pen(Palette.Brand, 2.3f) { LineJoin = LineJoin.Round };
-        for (int i = 0; i < 3; i++)
-            g.DrawEllipse(route, 2 + 6 * i, 10 - 3 * i, 16, 18);
+        e.Graphics.DrawIcon(TunnelWindow.AppIcon, ClientRectangle);
     }
 }
 
@@ -218,7 +215,7 @@ sealed class AboutForm : TunnelWindow
     AboutForm()
     {
         const int W = 320;
-        Text = "О программе Proxy Tunnel";
+        Text = "О программе Kitsune Killer";
         FormBorderStyle = FormBorderStyle.FixedDialog;
         MaximizeBox = false;
         MinimizeBox = false;
@@ -236,11 +233,9 @@ sealed class AboutForm : TunnelWindow
         brand.Margin = new Padding(0, 0, 0, 10);
         col.Controls.Add(brand);
         col.Location = new Point(Padding.Left, Padding.Top);
-        col.Controls.Add(Ui.L("Отправляет Claude и выбранные сайты через ваш сервер за границей. Всё остальное работает напрямую, как без программы.", width: W));
-        col.Controls.Add(Ui.L("1. Настройки → адрес сервера → «Настроить сервер». Это один раз.", width: W));
-        col.Controls.Add(Ui.L("2. На панели нажмите «Подключить».", width: W));
-        col.Controls.Add(Ui.L("3. Заново откройте приложения и терминалы, которые будут работать через туннель.", width: W));
-        col.Controls.Add(Ui.L("Список сайтов находится в разделе «Маршрутизация». Если что-то не так — загляните в журнал.", Palette.Small, Palette.Sub, W));
+        col.Controls.Add(Ui.L("Kitsune VPN подключает к рабочей сети по вашему профилю.", width: W));
+        col.Controls.Add(Ui.L("SSH-прокси направляет выбранные приложения и сайты через ваш сервер.", width: W));
+        col.Controls.Add(Ui.L("Оба подключения можно включать отдельно. Закрытое окно остаётся доступно через значок у часов.", Palette.Small, Palette.Sub, W));
         Controls.Add(col);
     }
 }
@@ -258,7 +253,7 @@ sealed class StatusForm : TunnelWindow
     {
         this.core = core;
         this.app = app;
-        Text = "Proxy Tunnel";
+        Text = "Kitsune Killer";
         FormBorderStyle = FormBorderStyle.None;
         ShowInTaskbar = false;
         TopMost = true;
@@ -293,7 +288,7 @@ sealed class StatusForm : TunnelWindow
         if (Width < 2 || Height < 2) return;
         e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
         using var outline = Surface.Round(new RectangleF(.5f, .5f, Width - 1, Height - 1), 9 * DeviceDpi / 96f);
-        using var stroke = new Pen(Color.FromArgb(76, 76, 76));
+        using var stroke = new Pen(Palette.Line);
         e.Graphics.DrawPath(stroke, outline);
     }
 
@@ -315,7 +310,7 @@ sealed class StatusForm : TunnelWindow
 
         var state = GetStatus();
         var mark = new BrandMark { Size = new Size(25, 25), BackColor = Palette.Canvas, Margin = new Padding(0, 2, 7, 0) };
-        var name = Ui.L("Proxy Tunnel", Palette.Bold, Color.White);
+        var name = Ui.L("Kitsune Killer", Palette.Bold, Palette.Ink);
         name.Margin = new Padding(0, 5, 0, 0);
         var heading = Ui.Row(mark, name);
         heading.Anchor = AnchorStyles.Left;
@@ -327,7 +322,6 @@ sealed class StatusForm : TunnelWindow
         Ui.StyleButton(action);
         action.BackColor = Palette.Raised;
         action.FlatAppearance.BorderColor = Palette.Line;
-        action.FlatAppearance.MouseOverBackColor = Color.FromArgb(61, 61, 61);
         action.Click += async (_, _) =>
         {
             if (core.Config.IsComplete) await core.Toggle();
@@ -353,7 +347,7 @@ sealed class StatusForm : TunnelWindow
         var marker = new Panel { Width = 3, Height = 20, Anchor = AnchorStyles.Left, BackColor = state.Color,
             Margin = new Padding(1, 0, 9, 0) };
         var summary = Ui.Column(W - 24);
-        summary.Controls.Add(Ui.L(state.Title, Palette.Bold, Color.White, W - 24));
+        summary.Controls.Add(Ui.L(state.Title, Palette.Bold, state.Color, W - 24));
         if (state.Detail.Length > 0)
         {
             var detail = Ui.L(state.Detail, Palette.Small, Palette.Mist, W - 24);
@@ -415,7 +409,7 @@ sealed class StatusForm : TunnelWindow
         kitsune.LinkClicked += (_, _) => { Hide(); app.ShowKitsune(); };
         var footer = Ui.Row(settings, kitsune, log, help);
         footer.Padding = new Padding(3, 4, 0, 2);
-        tools.Controls.Add(new Panel { Height = 1, Width = W - 9, BackColor = Color.FromArgb(57, 57, 57), Margin = new Padding(0, 3, 0, 2) });
+        tools.Controls.Add(new Panel { Height = 1, Width = W - 9, BackColor = Palette.Line, Margin = new Padding(0, 3, 0, 2) });
         tools.Controls.Add(footer);
         body.Controls.Add(tools);
         Ui.ScaleNewChildren(body);
@@ -433,7 +427,7 @@ sealed class StatusForm : TunnelWindow
         link.Font = Palette.Small;
         link.Margin = new Padding(0, 2, 9, 2);
         link.LinkColor = link.VisitedLinkColor = Palette.Mist;
-        link.ActiveLinkColor = Color.White;
+        link.ActiveLinkColor = Palette.Ink;
         link.DisabledLinkColor = Palette.Mist;
         return link;
     }
@@ -441,9 +435,9 @@ sealed class StatusForm : TunnelWindow
     internal (string Title, string Detail, Color Color) GetStatus()
     {
         if (!core.Config.IsComplete)
-            return ("Туннель не настроен", "Укажите адрес своего сервера, чтобы начать.", Color.White);
+            return ("Прокси не настроен", "Укажите адрес своего сервера, чтобы начать.", Palette.Ink);
         if (!core.Enabled)
-            return ("Туннель выключен", "Выбранные приложения и сайты подключаются напрямую.", Color.White);
+            return ("Прокси выключен", "Выбранные приложения и сайты подключаются напрямую.", Palette.Ink);
         if (!core.Tunnel.Running && core.Tunnel.LastError.Length > 0)
             return ("Соединение прервано", core.Tunnel.LastError, Palette.Red);
         if (core.Checking)
@@ -456,11 +450,11 @@ sealed class StatusForm : TunnelWindow
         if (core.Steps.Count == 0)
             return ("Подключение…", "", Palette.Accent);
         if (core.Steps.Count > 1 && core.Steps[^1].Ok == false && core.Steps.Take(core.Steps.Count - 1).All(s => s.Ok == true))
-            return ("Туннель подключён частично", "Проверьте маршрутизацию сайтов в браузере.", Color.PeachPuff);
+            return ("Туннель подключён частично", "Проверьте маршрутизацию сайтов в браузере.", Palette.Orange);
         var failure = core.Steps.FirstOrDefault(s => s.Ok == false);
         string detail = failure == null ? "Проверьте результаты диагностики." :
             string.IsNullOrEmpty(failure.Detail) ? failure.Title : $"{failure.Title}: {failure.Detail}";
-        return ("Соединение не готово", detail, Color.MistyRose);
+        return ("Соединение не готово", detail, Palette.Red);
     }
 }
 
@@ -542,7 +536,7 @@ sealed class SettingsForm : TunnelWindow
     {
         this.core = core;
         this.app = app;
-        Text = "Настройки Proxy Tunnel";
+        Text = "Настройки Kitsune Killer";
         Font = Palette.Text;
         StartPosition = FormStartPosition.CenterScreen;
         var workArea = Screen.GetWorkingArea(this);
@@ -705,7 +699,7 @@ sealed class SettingsForm : TunnelWindow
         localPort.AccessibleName = "Порт туннеля на компьютере";
         remotePort.AccessibleName = "Порт прокси на сервере";
         pacPort.AccessibleName = "Порт PAC";
-        var quit = Ui.Link("Выйти из Proxy Tunnel");
+        var quit = Ui.Link("Выйти из Kitsune Killer");
         quit.LinkColor = quit.VisitedLinkColor = Palette.Red;
         quit.LinkClicked += (_, _) => app.Quit();
         appCard.Controls.Add(Ui.Row(quit));
@@ -964,18 +958,23 @@ public sealed class TrayApp : ApplicationContext
     readonly StatusForm status;
     SettingsForm? settings;
     readonly Dictionary<string, Icon> icons = new();
+    readonly DesktopBridge? desktop;
     bool quitting;
 
     readonly KitsuneForm kit = new();
     public void ShowKitsune()
     {
+        if (desktop != null) { desktop.Show(); return; }
         kit.Show();
         kit.WindowState = FormWindowState.Normal;
         kit.Activate();
     }
 
-    public TrayApp(bool openKit)
+    public TrayApp(bool openKit) : this(openKit, null) { }
+
+    internal TrayApp(bool openKit, DesktopBridge? desktop)
     {
+        this.desktop = desktop;
         core = new Core();
         status = new StatusForm(core, this);
         kit.AttachProxy(core, status, ShowSettings, OpenLog);
@@ -986,7 +985,7 @@ public sealed class TrayApp : ApplicationContext
         menu.Items.Add("Журнал", null, (_, _) => OpenLog());
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("Выйти", null, (_, _) => Quit());
-        icon = new NotifyIcon { Visible = true, Text = "Proxy Tunnel", ContextMenuStrip = menu };
+        icon = new NotifyIcon { Visible = true, Text = "Kitsune Killer", ContextMenuStrip = menu };
         icon.MouseClick += (_, e) =>
         {
             if (e.Button != MouseButtons.Left) return;
@@ -995,6 +994,7 @@ public sealed class TrayApp : ApplicationContext
         };
         core.Changed += UpdateIcon;
         kit.Changed += UpdateIcon;
+        desktop?.Start(this, core, kit, status);
         Application.ApplicationExit += (_, _) => kit.Shutdown();
         UpdateIcon();
         kitOnlyStart = openKit || !core.Config.IsComplete;
@@ -1002,7 +1002,7 @@ public sealed class TrayApp : ApplicationContext
         Microsoft.Win32.SystemEvents.SessionEnding += (_, _) => { kit.Shutdown(); if (!kitOnlyStart || core.Enabled) core.Shutdown(); };
 
         if (!kitOnlyStart) _ = core.StartServices();
-        ShowKitsune();
+        if (desktop == null) ShowKitsune();
     }
 
     public void ShowSettings()
@@ -1022,10 +1022,15 @@ public sealed class TrayApp : ApplicationContext
     {
         if (quitting) return;
         quitting = true;
-        await kit.StopAndClose();
-        if (!kitOnlyStart || core.Enabled) core.Shutdown();
-        icon.Visible = false;
-        ExitThread();
+        desktop?.Closing();
+        try { await kit.StopAndClose(); }
+        finally {
+            try { if (!kitOnlyStart || core.Enabled) core.Shutdown(); }
+            finally {
+                icon.Visible = false;
+                ExitThread();
+            }
+        }
     }
 
     void UpdateIcon()
@@ -1048,12 +1053,12 @@ public sealed class TrayApp : ApplicationContext
         icon.Icon = Make(state);
         icon.Text = state switch
         {
-            "ok" => "Proxy Tunnel — подключён",
-            "connecting" => "Proxy Tunnel — проверка соединения",
-            "off" => "Proxy Tunnel — выключен",
-            "setup" => "Proxy Tunnel — подключения выключены",
-            "partial" => "Proxy Tunnel — работает, кроме сайтов в браузере",
-            _ => "Proxy Tunnel — соединение не готово"
+            "ok" => "Kitsune Killer — подключён",
+            "connecting" => "Kitsune Killer — проверка соединения",
+            "off" => "Kitsune Killer — выключен",
+            "setup" => "Kitsune Killer — подключения выключены",
+            "partial" => "Kitsune Killer — работает, кроме сайтов в браузере",
+            _ => "Kitsune Killer — соединение не готово"
         };
     }
 
@@ -1079,14 +1084,28 @@ static class Program
             return;
         }
         ApplicationConfiguration.Initialize();
+        using var desktop = args.FirstOrDefault() == "--desktop" ? DesktopBridge.Open(args) : null;
+        if (args.FirstOrDefault() == "--desktop" && desktop == null) return;
         using var mutex = new Mutex(true, "ProxyTunnel-single-instance", out var first);
         if (!first)
         {
-            Ui.Prompt(null, "Proxy Tunnel уже запущен — его значок возле часов.", "Proxy Tunnel");
+            const string message = "Kitsune Killer или Proxy Tunnel уже запущен. Выйдите из старой версии через значок у часов.";
+            if (desktop != null) desktop.Error(message);
+            else Ui.Prompt(null, message, "Kitsune Killer");
             return;
         }
+        if (desktop != null)
+            Autostart.LauncherPath = Path.Combine(AppContext.BaseDirectory, "KitsuneKiller.exe");
+        try { Autostart.Upgrade(); }
+        catch (Exception ex) when (ex is UnauthorizedAccessException or System.Security.SecurityException or IOException)
+        {
+            Log.Append($"Автозапуск: {ex.Message}");
+        }
         SynchronizationContext.SetSynchronizationContext(new WindowsFormsSynchronizationContext());
-        Application.Run(new TrayApp(args.Contains("--kitsune") ||
-            Path.GetFileNameWithoutExtension(Environment.ProcessPath)?.Contains("Kitsune", StringComparison.OrdinalIgnoreCase) == true));
+        try { Application.Run(new TrayApp(args.Contains("--kitsune"), desktop)); }
+        catch (Exception ex) when (desktop != null) {
+            desktop.Error($"Не удалось запустить службу подключений. {ex.Message}");
+            Environment.ExitCode = 1;
+        }
     }
 }

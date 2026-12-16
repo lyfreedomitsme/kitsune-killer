@@ -10,3 +10,5 @@ vless.txt
 dist/
 windows/bin/
 windows/obj/
+
+/desktop/target/

@@ -2,11 +2,11 @@
 using System.Drawing.Drawing2D;
 using System.Runtime.InteropServices;
 
-namespace ProxyTunnel;
+namespace KitsuneKiller;
 
 class TunnelWindow : Form
 {
-    static readonly Icon AppIcon = new(typeof(TunnelWindow), "Icons.App.ico");
+    internal static readonly Icon AppIcon = new(typeof(TunnelWindow), "Icons.App.ico");
 
     public TunnelWindow() { Icon = AppIcon; }
 
@@ -61,7 +61,7 @@ sealed class SurfaceCard : FlowLayoutPanel
 {
     public SurfaceCard() { DoubleBuffered = true; ResizeRedraw = true; }
     protected override void OnPaintBackground(PaintEventArgs e) =>
-        Surface.Paint(this, e.Graphics, BackColor, Palette.Line, 8);
+        Surface.Paint(this, e.Graphics, BackColor, Palette.Line, 12);
 }
 
 sealed class ActionButton : Button
@@ -70,12 +70,18 @@ sealed class ActionButton : Button
     protected override void OnPaint(PaintEventArgs e)
     {
         var hover = ClientRectangle.Contains(PointToClient(Cursor.Position));
-        var fill = !Enabled ? Palette.Raised : hover ? FlatAppearance.MouseOverBackColor : BackColor;
+        var fill = !Enabled ? Palette.Field :
+            hover && Capture && MouseButtons == MouseButtons.Left ? FlatAppearance.MouseDownBackColor :
+            hover ? FlatAppearance.MouseOverBackColor : BackColor;
         var border = Focused && ShowFocusCues ? Palette.Accent :
             FlatAppearance.BorderSize == 0 ? fill : FlatAppearance.BorderColor;
-        Surface.Paint(this, e.Graphics, fill, border, 6);
-        TextRenderer.DrawText(e.Graphics, Text, Font, ClientRectangle, Enabled ? ForeColor : Palette.Sub,
-            TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+        Surface.Paint(this, e.Graphics, fill, border, 8);
+        var textBounds = Rectangle.Inflate(ClientRectangle, -Padding.Left, 0);
+        TextRenderer.DrawText(e.Graphics, Text, Font, textBounds, Enabled ? ForeColor : Palette.Sub,
+            TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix |
+            TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis);
+        if (Focused && ShowFocusCues)
+            ControlPaint.DrawFocusRectangle(e.Graphics, Rectangle.Inflate(ClientRectangle, -4, -4), ForeColor, fill);
     }
 }
 

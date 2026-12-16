@@ -13,7 +13,7 @@ using Microsoft.Win32;
 using Renci.SshNet;
 using Renci.SshNet.Common;
 
-namespace ProxyTunnel;
+namespace KitsuneKiller;
 
 public static class Paths
 {
@@ -92,7 +92,7 @@ public sealed class Config
     public string PacText()
     {
         var list = string.Join(", ", CleanDomains().Select(d => $"\"{d}\""));
-        return "// Proxy Tunnel: эти домены идут через туннель, остальное напрямую.\n" +
+        return "// Kitsune Killer: эти домены идут через туннель, остальное напрямую.\n" +
                "function FindProxyForURL(url, host) {\n" +
                $"  var viaTunnel = [{list}];\n" +
                "  for (var i = 0; i < viaTunnel.length; i++) {\n" +
@@ -342,7 +342,7 @@ public static class Ssh
     /// Скрипт из server/, вшитый в программу (один и тот же для Mac и Windows).
     public static string Script(string name)
     {
-        using var st = typeof(Ssh).Assembly.GetManifestResourceStream($"ProxyTunnel.{name}.sh")
+        using var st = typeof(Ssh).Assembly.GetManifestResourceStream($"KitsuneKiller.{name}.sh")
                        ?? throw new InvalidOperationException($"нет скрипта {name}.sh");
         using var r = new StreamReader(st);
         return r.ReadToEnd().Replace("\r\n", "\n");
@@ -653,7 +653,22 @@ public static class ClaudeSettings
 public static class Autostart
 {
     const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
-    const string Name = "Proxy Tunnel";
+    const string Name = "Kitsune Killer";
+    const string LegacyName = "Proxy Tunnel";
+    internal static string? LauncherPath { get; set; }
+    static string Command => $"\"{LauncherPath ?? Environment.ProcessPath}\"";
+
+    public static void Upgrade()
+    {
+        using var key = Registry.CurrentUser.OpenSubKey(RunKey, writable: true);
+        if (key?.GetValue(LegacyName) is not string command ||
+            !string.Equals(Path.GetFileName(command.Trim('"')), "ProxyTunnel.exe", StringComparison.OrdinalIgnoreCase))
+            return;
+
+        if (key.GetValue(Name) == null)
+            key.SetValue(Name, Command);
+        key.DeleteValue(LegacyName, false);
+    }
 
     public static bool On
     {
@@ -665,7 +680,7 @@ public static class Autostart
         set
         {
             using var k = Registry.CurrentUser.CreateSubKey(RunKey);
-            if (value) k.SetValue(Name, $"\"{Environment.ProcessPath}\"");
+            if (value) k.SetValue(Name, Command);
             else k.DeleteValue(Name, false);
         }
     }

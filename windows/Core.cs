@@ -2,7 +2,7 @@
 // Повторяет Model.swift версии для Mac. Все изменения состояния — на потоке окна; Changed зовёт перерисовку.
 using Renci.SshNet;
 
-namespace ProxyTunnel;
+namespace KitsuneKiller;
 
 public sealed class Step
 {

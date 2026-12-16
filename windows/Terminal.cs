@@ -16,7 +16,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using Microsoft.Win32;
 
-namespace ProxyTunnel;
+namespace KitsuneKiller;
 
 public static class CliProxy
 {
@@ -30,7 +30,7 @@ public static class CliProxy
     public static string CmdWrapper(string name) => string.Join("\r\n", new[]
     {
         "@echo off",
-        $"rem Proxy Tunnel: {name} goes through the tunnel while it is on. Written by Proxy Tunnel, removed by its checkbox.",
+        $"rem Kitsune Killer: {name} goes through the tunnel while it is on. Written by Kitsune Killer, removed by its checkbox.",
         "setlocal",
         "set \"PT_SELF=%~dp0\"",
         "set \"PT_REAL=\"",
@@ -52,7 +52,7 @@ public static class CliProxy
         "set \"PT_REAL=%~1\"",
         "goto :eof",
         ":missing",
-        $"echo Proxy Tunnel: {name} not found in PATH 1>&2",
+        $"echo Kitsune Killer: {name} not found in PATH 1>&2",
         "exit /b 9009",
         ""
     });
@@ -60,7 +60,7 @@ public static class CliProxy
     public static string ShWrapper(string name) => string.Join("\n", new[]
     {
         "#!/bin/sh",
-        $"# Proxy Tunnel: {name} goes through the tunnel while it is on (Git Bash). Written by Proxy Tunnel, removed by its checkbox.",
+        $"# Kitsune Killer: {name} goes through the tunnel while it is on (Git Bash). Written by Kitsune Killer, removed by its checkbox.",
         "self_dir=$(cd \"$(dirname \"$0\")\" && pwd)",
         "real=\"\"",
         "old_ifs=$IFS; IFS=:",
@@ -69,7 +69,7 @@ public static class CliProxy
         $"  if [ -f \"$d/{name}\" ]; then real=\"$d/{name}\"; break; fi",
         "done",
         "IFS=$old_ifs",
-        $"[ -z \"$real\" ] && {{ echo \"Proxy Tunnel: {name} not found in PATH\" >&2; exit 127; }}",
+        $"[ -z \"$real\" ] && {{ echo \"Kitsune Killer: {name} not found in PATH\" >&2; exit 127; }}",
         "state=\"$self_dir/../cli-proxy\"",
         "if [ -s \"$state\" ]; then",
         "  p=$(cat \"$state\")",

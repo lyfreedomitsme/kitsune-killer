@@ -6,12 +6,13 @@
     <UseWindowsForms>true</UseWindowsForms>
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
-    <RootNamespace>ProxyTunnel</RootNamespace>
-    <AssemblyName>ProxyTunnel</AssemblyName>
+    <RootNamespace>KitsuneKiller</RootNamespace>
+    <AssemblyName>KitsuneKiller</AssemblyName>
+    <AssemblyTitle>Kitsune Killer</AssemblyTitle>
     <ApplicationIcon>Icons/App.ico</ApplicationIcon>
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
-    <Version>1.4.0</Version>
-    <Product>Proxy Tunnel</Product>
+    <Version>1.5.0</Version>
+    <Product>Kitsune Killer</Product>
     <EnableWindowsTargeting>true</EnableWindowsTargeting>
   </PropertyGroup>
 
@@ -22,8 +23,8 @@
 
   <!-- Скрипты сервера — общие с версией для Mac, вшиваются в программу -->
   <ItemGroup>
-    <EmbeddedResource Include="..\server\setup.sh" LogicalName="ProxyTunnel.setup.sh" />
-    <EmbeddedResource Include="..\server\no-password.sh" LogicalName="ProxyTunnel.no-password.sh" />
+    <EmbeddedResource Include="..\server\setup.sh" LogicalName="KitsuneKiller.setup.sh" />
+    <EmbeddedResource Include="..\server\no-password.sh" LogicalName="KitsuneKiller.no-password.sh" />
   </ItemGroup>
 
 </Project>
