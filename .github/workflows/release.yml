@@ -1,0 +1,34 @@
+name: Windows release
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'windows/**'
+      - 'server/**'
+      - '.github/workflows/release.yml'
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Build Windows x64
+        run: dotnet publish windows/ProxyTunnel.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -o out
+      - name: Package
+        run: |
+          Copy-Item windows/KITSUNE.txt out/README.txt
+          Compress-Archive -Path out/ProxyTunnel.exe,out/README.txt -DestinationPath ProxyTunnel-Windows.zip -CompressionLevel NoCompression
+          (Get-FileHash ProxyTunnel-Windows.zip).Hash + "  ProxyTunnel-Windows.zip" | Set-Content SHA256.txt -Encoding ascii
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = "windows-$env:GITHUB_RUN_NUMBER-$env:GITHUB_RUN_ATTEMPT"
+          gh release create $tag ProxyTunnel-Windows.zip SHA256.txt --target $env:GITHUB_SHA --latest --title "Proxy Tunnel · Windows x64 · $tag" --notes "Распакуйте ProxyTunnel-Windows.zip и запустите ProxyTunnel.exe. Инструкция в README.txt. Для обновления сначала выйдите из старой версии через меню у часов."
