@@ -1,5 +1,5 @@
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, VecDeque},
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
     time::Duration,
@@ -256,19 +256,26 @@ async fn exec(session: &Session, command: &str, script: Option<&str>) -> Result<
                     .await?;
             }
             channel.eof().await?;
-            let mut output = Vec::new();
+            const LOG_LIMIT: usize = 64 * 1024;
+            let mut output = VecDeque::new();
             let mut code = u32::MAX;
             while let Some(message) = channel.wait().await {
                 match message {
                     ChannelMsg::Data { data } | ChannelMsg::ExtendedData { data, .. } => {
-                        let available = (64 * 1024_usize).saturating_sub(output.len());
-                        output.extend(data.iter().take(available));
+                        let data = &data[data.len().saturating_sub(LOG_LIMIT)..];
+                        let discard = (output.len() + data.len()).saturating_sub(LOG_LIMIT);
+                        output.drain(..discard);
+                        output.extend(data);
                     }
                     ChannelMsg::ExitStatus { exit_status } => code = exit_status,
+                    ChannelMsg::Failure => anyhow::bail!("SSH-сервер отклонил выполнение команды."),
                     _ => {}
                 }
             }
-            Ok((code, String::from_utf8_lossy(&output).into_owned()))
+            Ok((
+                code,
+                String::from_utf8_lossy(output.make_contiguous()).into_owned(),
+            ))
         },
     )
     .await
