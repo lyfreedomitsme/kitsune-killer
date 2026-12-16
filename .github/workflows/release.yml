@@ -1,34 +1,63 @@
 name: Windows release
 on:
   workflow_dispatch:
+  pull_request:
+    paths:
+      - 'desktop/**'
+      - 'windows/**'
+      - 'server/**'
+      - '.github/workflows/release.yml'
   push:
     branches: [main]
     paths:
+      - 'desktop/**'
       - 'windows/**'
       - 'server/**'
       - '.github/workflows/release.yml'
 permissions:
-  contents: write
+  contents: read
 jobs:
-  release:
+  build:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: '8.0.x'
-      - name: Build Windows x64
-        run: dotnet publish windows/ProxyTunnel.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -o out
+      - name: Test and build Windows x64
+        run: |
+          rustup update stable --no-self-update
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo +stable test --locked --release --manifest-path desktop/Cargo.toml
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo +stable build --locked --release --manifest-path desktop/Cargo.toml
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          New-Item -ItemType Directory -Force out | Out-Null
+          Copy-Item desktop/target/release/kitsune-killer.exe out/KitsuneKiller.exe
       - name: Package
         run: |
           Copy-Item windows/KITSUNE.txt out/README.txt
-          Compress-Archive -Path out/ProxyTunnel.exe,out/README.txt -DestinationPath ProxyTunnel-Windows.zip -CompressionLevel NoCompression
-          (Get-FileHash ProxyTunnel-Windows.zip).Hash + "  ProxyTunnel-Windows.zip" | Set-Content SHA256.txt -Encoding ascii
+          Compress-Archive -Path out/KitsuneKiller.exe,out/README.txt -DestinationPath KitsuneKiller-Windows.zip -CompressionLevel Optimal
+          (Get-FileHash KitsuneKiller-Windows.zip).Hash + "  KitsuneKiller-Windows.zip" | Set-Content SHA256.txt -Encoding ascii
+      - uses: actions/upload-artifact@v6
+        with:
+          name: KitsuneKiller-Windows-x64
+          path: |
+            KitsuneKiller-Windows.zip
+            SHA256.txt
+          if-no-files-found: error
+  release:
+    if: github.event_name != 'pull_request'
+    needs: build
+    runs-on: windows-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v7
+        with:
+          name: KitsuneKiller-Windows-x64
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           $tag = "windows-$env:GITHUB_RUN_NUMBER-$env:GITHUB_RUN_ATTEMPT"
-          gh release create $tag ProxyTunnel-Windows.zip SHA256.txt --target $env:GITHUB_SHA --latest --title "Proxy Tunnel · Windows x64 · $tag" --notes "Распакуйте ProxyTunnel-Windows.zip и запустите ProxyTunnel.exe. Инструкция в README.txt. Для обновления сначала выйдите из старой версии через меню у часов."
+          gh release create $tag KitsuneKiller-Windows.zip SHA256.txt --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --latest --title "Kitsune Killer · Windows x64 · $tag" --notes "Распакуйте архив целиком и запустите KitsuneKiller.exe. Для обновления сначала выйдите из старой версии через меню значка у часов."
