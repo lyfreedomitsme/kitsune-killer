@@ -8,13 +8,14 @@ mod platform;
 mod proxy;
 mod proxy_ui;
 mod ssh;
+mod tray;
 mod vpn;
 
 use cpui::{
     App, AppControl, Appearance, Bitmap, ButtonVariant, Color, FileDialog, Gradient, IconName,
     Options, Rect, Theme, Ui, Waker, Window,
 };
-use cpui_desktop::{Acquired, SingleInstance, Tray, TrayEvent, TrayItem, TrayMenu};
+use cpui_desktop::{Acquired, SingleInstance};
 use engine::{Admin, Command, Engine, Event, State};
 use proxy::View as Proxy;
 use vpn::View as Vpn;
@@ -81,7 +82,10 @@ struct Desktop {
     icon: Bitmap,
     instance: SingleInstance,
     _legacy_lock: platform::Handle,
-    tray: Option<Tray>,
+    tray: Option<tray::Tray>,
+    tray_anchor: Option<windows_sys::Win32::Foundation::POINT>,
+    tray_focused: bool,
+    show_main: bool,
     editor: Option<proxy_ui::Editor>,
     admin: Admin,
     page: Page,
@@ -102,6 +106,9 @@ impl Desktop {
             instance,
             _legacy_lock: legacy_lock,
             tray: None,
+            tray_anchor: None,
+            tray_focused: false,
+            show_main: false,
             editor: None,
             admin: Admin::default(),
             page: Page::Connections,
@@ -135,6 +142,70 @@ impl Desktop {
                 .send(command)
                 .err()
                 .map(|error| format!("Служба подключений недоступна. {error}"));
+        }
+    }
+
+    fn show_page(&mut self, page: Page) {
+        self.page = page;
+        self.show_main = true;
+        if page == Page::Journal {
+            self.send(Command::Journal);
+        }
+        if let Some(waker) = &self.waker {
+            waker.wake();
+        }
+    }
+
+    fn tray_menu(&mut self, ui: &mut Ui<'_>) {
+        if let Some(anchor) = self.tray_anchor {
+            tray::position(ui, anchor);
+        }
+        if ui.window_focused() {
+            self.tray_focused = true;
+        } else if self.tray_focused {
+            ui.request_close();
+            return;
+        }
+        if ui.take_key(cpui::Key::Escape) {
+            ui.request_close();
+            return;
+        }
+
+        let Some(action) = tray::show(ui, self.state.as_ref(), self.closing) else {
+            return;
+        };
+        ui.request_close();
+        match action {
+            tray::Action::Open(page) => self.show_page(page),
+            tray::Action::Vpn => {
+                if self
+                    .state
+                    .as_ref()
+                    .is_some_and(|state| state.vpn.active || state.vpn.complete)
+                {
+                    self.send(Command::VpnToggle);
+                } else {
+                    self.show_page(Page::Settings);
+                }
+            }
+            tray::Action::Proxy => {
+                if self
+                    .state
+                    .as_ref()
+                    .is_some_and(|state| state.proxy.configured)
+                {
+                    self.send(Command::ProxyToggle);
+                } else {
+                    self.show_page(Page::ProxySettings);
+                }
+            }
+            tray::Action::Quit => {
+                if self.engine.is_some() {
+                    self.send(Command::Quit);
+                } else {
+                    ui.quit();
+                }
+            }
         }
     }
 
@@ -476,6 +547,11 @@ impl Desktop {
 
 impl App for Desktop {
     fn close_requested(&mut self, window: Window) -> bool {
+        if window == tray::menu_window() {
+            self.tray_anchor = None;
+            self.tray_focused = false;
+            return true;
+        }
         if self.engine.is_none() || self.closing {
             return true;
         }
@@ -493,57 +569,33 @@ impl App for Desktop {
     fn update(&mut self, app: &mut AppControl<'_>) {
         if !self.started {
             self.instance.wake_with(app.waker());
-            let tray = Tray::new(APP_ID, &self.icon).ok();
-            if let Some(tray) = &tray {
-                tray.set_tooltip("Kitsune Killer");
-                tray.set_menu(
-                    &TrayMenu::new()
-                        .item(TrayItem::new("open", "Подключения"))
-                        .item(TrayItem::new("diagnostics", "Диагностика SSH-прокси"))
-                        .item(TrayItem::new("settings", "Настройки"))
-                        .item(TrayItem::new("journal", "Журнал"))
-                        .separator()
-                        .item(TrayItem::new("quit", "Выйти")),
-                );
-                tray.wake_with(app.waker());
-            }
-            self.tray = tray;
+            self.tray = tray::Tray::new(app.waker()).ok();
             self.start(app.waker());
         }
         if let Some(window) = self.hide.take() {
             app.hide_window(window);
         }
-        let mut show = self.instance.activations().count() > 0;
-        let tray_events: Vec<_> = self
+        let mut show =
+            std::mem::take(&mut self.show_main) || self.instance.activations().count() > 0;
+        let clicks: Vec<_> = self
             .tray
             .as_ref()
-            .map(|tray| tray.events().collect())
+            .map(|tray| tray.clicks().collect())
             .unwrap_or_default();
-        for event in tray_events {
-            match event {
-                TrayEvent::Clicked => show = true,
-                TrayEvent::Menu(id) => {
-                    self.page = match id.as_str() {
-                        "open" => Page::Connections,
-                        "diagnostics" => Page::Diagnostics,
-                        "settings" => Page::Settings,
-                        "journal" => {
-                            self.send(Command::Journal);
-                            Page::Journal
-                        }
-                        "quit" => {
-                            if self.engine.is_some() {
-                                self.send(Command::Quit);
-                            } else {
-                                app.quit();
-                            }
-                            continue;
-                        }
-                        _ => continue,
-                    };
+        let menu = tray::menu_window();
+        for click in clicks {
+            match click {
+                tray::Click::Open => {
+                    app.close_window(menu);
                     show = true;
                 }
-                _ => {}
+                tray::Click::Menu(_) if app.windows().contains(&menu) => app.close_window(menu),
+                tray::Click::Menu(anchor) if !self.closing => {
+                    self.tray_anchor = Some(anchor);
+                    self.tray_focused = false;
+                    app.open_window(menu, tray::options(anchor));
+                }
+                tray::Click::Menu(_) => {}
             }
         }
         if show && !self.closing {
@@ -594,15 +646,8 @@ impl App for Desktop {
                 }
             }
         }
-        if changed && let (Some(tray), Some(state)) = (&self.tray, &self.state) {
-            let vpn = if state.vpn.ready {
-                "VPN подключён"
-            } else if state.vpn.active {
-                "VPN подключается"
-            } else {
-                "VPN выключен"
-            };
-            tray.set_tooltip(&format!("{vpn} · SSH-прокси: {}", state.proxy.title));
+        if changed && let Some(tray) = &mut self.tray {
+            tray.update(self.state.as_ref());
         }
         if self.engine.is_none() && (self.closing || app.windows().is_empty()) {
             app.quit();
@@ -610,6 +655,10 @@ impl App for Desktop {
     }
 
     fn ui(&mut self, ui: &mut Ui<'_>) {
+        if ui.window() == tray::menu_window() {
+            self.tray_menu(ui);
+            return;
+        }
         for slot in 0..PROFILE_FILES.len() {
             match ui.file_dialog_outcome(slot) {
                 Some(cpui::FileDialogOutcome::Chosen([path])) => {

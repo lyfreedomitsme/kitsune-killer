@@ -177,6 +177,11 @@ impl Connection<'_> {
         let mut last = View {
             title: "Проверка…".into(),
             detail: "SSH-туннель открыт.".into(),
+            checks: vec![Check {
+                title: "SSH-туннель",
+                result: true,
+                detail: "Порт проброса открыт.".into(),
+            }],
             ..View::connecting()
         };
         report(last.clone());

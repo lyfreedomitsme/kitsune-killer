@@ -52,6 +52,16 @@ pub fn badge(p: &mut Painter<'_>, size: f32) {
     fox(p, (size / 2.0, size / 2.0), size * 0.64, LILAC);
 }
 
+pub fn tray_badge(p: &mut Painter<'_>, size: f32, connected: bool) {
+    let (background, ink) = if connected {
+        (TILE, LILAC)
+    } else {
+        (Color::hex(0x303036), Color::hex(0xb9b9c3))
+    };
+    p.rounded(Rect::new(0.0, 0.0, size, size), size * 0.24, background);
+    fox(p, (size / 2.0, size / 2.0), size * 0.76, ink);
+}
+
 pub fn emblem(p: &mut Painter<'_>, active: bool) {
     let color = if active { Color::hex(0x8be4b7) } else { LILAC };
     let center = (82.0, 82.0);
@@ -63,15 +73,26 @@ pub fn emblem(p: &mut Painter<'_>, active: bool) {
 }
 
 pub fn window_icon() -> Result<Bitmap, cpui::Error> {
-    struct Tile;
+    bitmap(None)
+}
+
+pub fn tray_icon(connected: bool) -> Result<Bitmap, cpui::Error> {
+    bitmap(Some(connected))
+}
+
+fn bitmap(tray: Option<bool>) -> Result<Bitmap, cpui::Error> {
+    struct Tile(Option<bool>);
     impl App for Tile {
         fn ui(&mut self, ui: &mut Ui<'_>) {
-            ui.canvas(64, 64).paint(|p| badge(p, 64.0));
+            ui.canvas(64, 64).paint(|p| match self.0 {
+                Some(connected) => tray_badge(p, 64.0, connected),
+                None => badge(p, 64.0),
+            });
         }
     }
 
     let mut target = Offscreen::new_transparent(64.0, 64.0, 1.0)?;
-    Context::new(Theme::dark()).frame(&mut target, &mut Tile);
+    Context::new(Theme::dark()).frame(&mut target, &mut Tile(tray));
     let frame = target.snapshot();
     let rgba: Vec<u8> = frame
         .pixels
