@@ -1,13 +1,25 @@
-#![cfg_attr(target_os = "windows", windows_subsystem = "windows")]
+#![cfg_attr(all(target_os = "windows", not(test)), windows_subsystem = "windows")]
 
 mod brand;
+mod config;
 mod engine;
+mod integrations;
+mod platform;
+mod proxy;
+mod proxy_ui;
+mod ssh;
+mod vpn;
 
 use cpui::{
     App, AppControl, Appearance, Bitmap, ButtonVariant, Color, FileDialog, Gradient, IconName,
     Options, Rect, Theme, Ui, Waker, Window,
 };
-use engine::{Command, Engine, Event, Proxy, State, Vpn};
+use cpui_desktop::{Acquired, SingleInstance, Tray, TrayEvent, TrayItem, TrayMenu};
+use engine::{Admin, Command, Engine, Event, State};
+use proxy::View as Proxy;
+use vpn::View as Vpn;
+
+const APP_ID: &str = "io.github.lyfreedomitsme.kitsune-killer";
 
 const WIDTH: f32 = 900.0;
 const HEIGHT: f32 = 496.0;
@@ -19,7 +31,7 @@ const ACCENT: Color = Color::hex(0xc5acff);
 const MUTED: Color = Color::hex(0xaaa7bc);
 const INK: Color = Color::hex(0xf4f1ff);
 const SUCCESS: Color = Color::hex(0x8be4b7);
-const LOOPBACK: &str = "127.0.0.1:18443";
+use config::LOOPBACK;
 
 fn theme() -> Theme {
     Theme {
@@ -53,6 +65,8 @@ enum Page {
     #[default]
     Connections,
     Settings,
+    ProxySettings,
+    Diagnostics,
     Journal,
 }
 
@@ -65,6 +79,11 @@ const PROFILE_FILES: [(&str, &str, IconName); 3] = [
 
 struct Desktop {
     icon: Bitmap,
+    instance: SingleInstance,
+    _legacy_lock: platform::Handle,
+    tray: Option<Tray>,
+    editor: Option<proxy_ui::Editor>,
+    admin: Admin,
     page: Page,
     started: bool,
     closing: bool,
@@ -77,9 +96,14 @@ struct Desktop {
 }
 
 impl Desktop {
-    fn new(icon: Bitmap) -> Self {
+    fn new(icon: Bitmap, instance: SingleInstance, legacy_lock: platform::Handle) -> Self {
         Self {
             icon,
+            instance,
+            _legacy_lock: legacy_lock,
+            tray: None,
+            editor: None,
+            admin: Admin::default(),
             page: Page::Connections,
             started: false,
             closing: false,
@@ -99,15 +123,13 @@ impl Desktop {
         self.engine = match Engine::spawn(waker) {
             Ok(engine) => Some(engine),
             Err(error) => {
-                self.error = Some(format!(
-                    "Не удалось открыть KitsuneKiller.Engine.exe. {error}"
-                ));
+                self.error = Some(format!("Не удалось запустить движок подключений. {error}"));
                 None
             }
         };
     }
 
-    fn send(&mut self, command: Command<'_>) {
+    fn send(&mut self, command: Command) {
         if let Some(engine) = self.engine.as_mut() {
             self.error = engine
                 .send(command)
@@ -276,24 +298,8 @@ impl Desktop {
         } else {
             MUTED
         };
-        let detail = if !proxy.configured || proxy.active {
-            if proxy.detail.is_empty() {
-                "Для выбранных приложений и сайтов"
-            } else {
-                &proxy.detail
-            }
-        } else {
-            "Для выбранных приложений и сайтов"
-        };
-        let status = if proxy.ready {
-            "Подключён"
-        } else if !proxy.configured {
-            "Без настроек"
-        } else if proxy.active {
-            &proxy.title
-        } else {
-            "Выключен"
-        };
+        let detail = &proxy.detail;
+        let status = &proxy.title;
         let label = if !proxy.configured {
             "Настроить"
         } else if proxy.active {
@@ -326,12 +332,15 @@ impl Desktop {
                         .disabled(proxy.busy || self.closing)
                         .clicked()
                     {
-                        self.send(Command::ProxyToggle);
+                        if proxy.configured {
+                            self.send(Command::ProxyToggle);
+                        } else {
+                            self.page = Page::ProxySettings;
+                        }
                     }
                 });
-                if proxy.active && !proxy.ready && ui.button("Диагностика").small().link().clicked()
-                {
-                    self.send(Command::ProxyStatus);
+                if proxy.active && ui.button("Диагностика").small().link().clicked() {
+                    self.page = Page::Diagnostics;
                 }
             });
     }
@@ -350,7 +359,7 @@ impl Desktop {
                     .disabled(self.state.is_none() || self.closing)
                     .clicked()
                 {
-                    self.send(Command::ProxySettings);
+                    self.page = Page::ProxySettings;
                 }
             });
         let Some(vpn) = self.state.as_ref().map(|state| state.vpn.clone()) else {
@@ -467,57 +476,133 @@ impl Desktop {
 
 impl App for Desktop {
     fn close_requested(&mut self, window: Window) -> bool {
-        if self.engine.is_some()
-            && !self.closing
-            && let Some(waker) = &self.waker
-        {
-            self.hide = Some(window);
-            waker.wake();
-            return false;
+        if self.engine.is_none() || self.closing {
+            return true;
         }
-        true
+        if self.tray.is_some() {
+            if let Some(waker) = &self.waker {
+                self.hide = Some(window);
+                waker.wake();
+            }
+        } else {
+            self.send(Command::Quit);
+        }
+        false
     }
 
     fn update(&mut self, app: &mut AppControl<'_>) {
         if !self.started {
+            self.instance.wake_with(app.waker());
+            let tray = Tray::new(APP_ID, &self.icon).ok();
+            if let Some(tray) = &tray {
+                tray.set_tooltip("Kitsune Killer");
+                tray.set_menu(
+                    &TrayMenu::new()
+                        .item(TrayItem::new("open", "Подключения"))
+                        .item(TrayItem::new("diagnostics", "Диагностика SSH-прокси"))
+                        .item(TrayItem::new("settings", "Настройки"))
+                        .item(TrayItem::new("journal", "Журнал"))
+                        .separator()
+                        .item(TrayItem::new("quit", "Выйти")),
+                );
+                tray.wake_with(app.waker());
+            }
+            self.tray = tray;
             self.start(app.waker());
         }
         if let Some(window) = self.hide.take() {
             app.hide_window(window);
         }
+        let mut show = self.instance.activations().count() > 0;
+        let tray_events: Vec<_> = self
+            .tray
+            .as_ref()
+            .map(|tray| tray.events().collect())
+            .unwrap_or_default();
+        for event in tray_events {
+            match event {
+                TrayEvent::Clicked => show = true,
+                TrayEvent::Menu(id) => {
+                    self.page = match id.as_str() {
+                        "open" => Page::Connections,
+                        "diagnostics" => Page::Diagnostics,
+                        "settings" => Page::Settings,
+                        "journal" => {
+                            self.send(Command::Journal);
+                            Page::Journal
+                        }
+                        "quit" => {
+                            if self.engine.is_some() {
+                                self.send(Command::Quit);
+                            } else {
+                                app.quit();
+                            }
+                            continue;
+                        }
+                        _ => continue,
+                    };
+                    show = true;
+                }
+                _ => {}
+            }
+        }
+        if show && !self.closing {
+            if app.windows().contains(&Window::MAIN) {
+                app.focus_window(Window::MAIN);
+            } else {
+                app.open_window(Window::MAIN, window_options(self.icon.clone()));
+            }
+        }
+
         let events: Vec<_> = self
             .engine
             .as_ref()
             .map(|engine| engine.events.try_iter().collect())
             .unwrap_or_default();
+        let changed = !events.is_empty();
         for event in events {
             match event {
-                Event::State { state } => {
-                    let first = self.state.is_none();
+                Event::State(state) => {
                     self.state = Some(state);
-                    if first && self.page == Page::Journal {
+                    if self.page == Page::Journal {
                         self.send(Command::Journal);
                     }
                 }
-                Event::Journal { entries } => self.journal = entries,
-                Event::Error { message } => self.error = Some(message),
-                Event::Show if !self.closing => {
-                    if app.windows().contains(&Window::MAIN) {
-                        app.focus_window(Window::MAIN);
-                    } else {
-                        app.open_window(Window::MAIN, window_options(self.icon.clone()));
+                Event::Vpn(vpn) => {
+                    if let Some(state) = self.state.as_mut() {
+                        state.vpn = vpn;
                     }
                 }
-                Event::Show => {}
+                Event::Proxy(proxy) => {
+                    if let Some(state) = self.state.as_mut() {
+                        state.proxy = proxy;
+                    }
+                }
+                Event::Config { config, autostart } => {
+                    self.editor = Some(proxy_ui::Editor::new(config, autostart));
+                }
+                Event::Admin(admin) => self.admin = admin,
+                Event::Journal(entries) => self.journal = entries,
+                Event::Error(message) => self.error = Some(message),
                 Event::Closing => self.closing = true,
                 Event::Exited => {
                     self.engine = None;
                     self.state = None;
                     if !self.closing && self.error.is_none() {
-                        self.error = Some("Служба подключений завершилась.".into());
+                        self.error = Some("Движок подключений завершился.".into());
                     }
                 }
             }
+        }
+        if changed && let (Some(tray), Some(state)) = (&self.tray, &self.state) {
+            let vpn = if state.vpn.ready {
+                "VPN подключён"
+            } else if state.vpn.active {
+                "VPN подключается"
+            } else {
+                "VPN выключен"
+            };
+            tray.set_tooltip(&format!("{vpn} · SSH-прокси: {}", state.proxy.title));
         }
         if self.engine.is_none() && (self.closing || app.windows().is_empty()) {
             app.quit();
@@ -528,7 +613,10 @@ impl App for Desktop {
         for slot in 0..PROFILE_FILES.len() {
             match ui.file_dialog_outcome(slot) {
                 Some(cpui::FileDialogOutcome::Chosen([path])) => {
-                    self.send(Command::SelectFile { slot, path });
+                    self.send(Command::SelectFile {
+                        slot,
+                        path: path.clone(),
+                    });
                 }
                 Some(cpui::FileDialogOutcome::Unavailable) => {
                     self.error = Some("Windows не удалось открыть диалог выбора файла.".into());
@@ -562,6 +650,29 @@ impl App for Desktop {
                 match self.page {
                     Page::Connections => self.connections(ui),
                     Page::Settings => self.settings(ui),
+                    Page::ProxySettings => {
+                        if ui.button("К настройкам").link().clicked() {
+                            self.page = Page::Settings;
+                        }
+                        if let Some(editor) = self.editor.as_mut()
+                            && let Some(command) =
+                                editor.show(ui, &self.admin, !self.closing && self.engine.is_some())
+                        {
+                            self.send(command);
+                        }
+                    }
+                    Page::Diagnostics => {
+                        if ui.button("К подключениям").link().clicked() {
+                            self.page = Page::Connections;
+                        }
+                        if let Some(command) = proxy_ui::diagnostics(
+                            ui,
+                            self.state.as_ref().map(|state| &state.proxy),
+                            !self.closing && self.engine.is_some(),
+                        ) {
+                            self.send(command);
+                        }
+                    }
                     Page::Journal => self.journal(ui),
                 }
             });
@@ -597,7 +708,30 @@ fn window_options(icon: Bitmap) -> Options {
         .icon(icon)
 }
 
-fn main() -> Result<(), cpui::Error> {
+fn run_app() -> anyhow::Result<()> {
+    let instance = match SingleInstance::acquire(APP_ID)? {
+        Acquired::Held(instance) => instance,
+        Acquired::Forwarded => return Ok(()),
+    };
+    let lock = platform::Handle::legacy_mutex()?;
     let icon = brand::window_icon()?;
-    cpui::run(window_options(icon.clone()), Desktop::new(icon))
+    cpui::run(
+        window_options(icon.clone()),
+        Desktop::new(icon, instance, lock),
+    )?;
+    Ok(())
+}
+
+fn main() {
+    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    if args.first().is_some_and(|arg| arg == "--kitsune-session") {
+        std::process::exit(if vpn::elevated_worker(&args[1..]).is_ok() {
+            0
+        } else {
+            14
+        });
+    }
+    if let Err(error) = run_app() {
+        platform::application_error(&format!("{error:#}"));
+    }
 }

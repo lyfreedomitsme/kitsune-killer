@@ -20,27 +20,25 @@ jobs:
   build:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - uses: actions/setup-dotnet@v4
-        with:
-          dotnet-version: '8.0.x'
-      - name: Build Windows x64
+      - name: Test and build Windows x64
         run: |
           rustup update stable --no-self-update
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cargo +stable test --locked --release --manifest-path desktop/Cargo.toml
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo +stable build --locked --release --manifest-path desktop/Cargo.toml
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          dotnet publish windows/KitsuneKiller.csproj -c Release -r win-x64 --self-contained true -p:AssemblyName=KitsuneKiller.Engine -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -o out
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          New-Item -ItemType Directory -Force out | Out-Null
           Copy-Item desktop/target/release/kitsune-killer.exe out/KitsuneKiller.exe
       - name: Package
         run: |
           Copy-Item windows/KITSUNE.txt out/README.txt
-          Compress-Archive -Path out/KitsuneKiller.exe,out/KitsuneKiller.Engine.exe,out/README.txt -DestinationPath KitsuneKiller-Windows.zip -CompressionLevel NoCompression
+          Compress-Archive -Path out/KitsuneKiller.exe,out/README.txt -DestinationPath KitsuneKiller-Windows.zip -CompressionLevel Optimal
           (Get-FileHash KitsuneKiller-Windows.zip).Hash + "  KitsuneKiller-Windows.zip" | Set-Content SHA256.txt -Encoding ascii
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v6
         with:
           name: KitsuneKiller-Windows-x64
           path: |
@@ -54,7 +52,7 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@v7
         with:
           name: KitsuneKiller-Windows-x64
       - name: Publish

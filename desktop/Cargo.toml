@@ -1,10 +1,40 @@
 [package]
 name = "kitsune-killer"
-version = "1.5.0"
+version = "1.6.0"
 edition = "2024"
 publish = false
 
 [dependencies]
+anyhow = "1"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
 cpui = "0.3.0"
+cpui-desktop = "0.3.0"
+russh = { version = "0.66", default-features = false, features = ["ring", "rsa"] }
+rand = "0.10"
+reqwest = { version = "0.12", default-features = false, features = ["native-tls"] }
+zeroize = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+sha2 = "0.10"
+tempfile = "3"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "sync", "time"] }
+uuid = { version = "1", features = ["v4"] }
+winreg = "0.55"
+windows-sys = { version = "0.61", features = [
+  "Win32_Foundation",
+  "Win32_NetworkManagement_IpHelper",
+  "Win32_NetworkManagement_Ndis",
+  "Win32_Networking_WinInet",
+  "Win32_Security",
+  "Win32_System_Com",
+  "Win32_System_Diagnostics_ToolHelp",
+  "Win32_System_Environment",
+  "Win32_System_Registry",
+  "Win32_System_SystemInformation",
+  "Win32_System_Threading",
+  "Win32_UI_Shell",
+  "Win32_UI_WindowsAndMessaging",
+] }
+
+[build-dependencies]
+embed-resource = "3.0"
