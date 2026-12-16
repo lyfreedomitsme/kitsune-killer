@@ -1,7 +1,7 @@
 use std::{mem::size_of, ptr::null_mut, sync::mpsc};
 
 use cpui::{
-    Appearance, Color, IconName, Options, Ui, Waker, Window,
+    Appearance, Color, IconName, Options, Scrollbar, Ui, Waker, Window,
     raw_window_handle::{HasWindowHandle, RawWindowHandle},
 };
 use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
@@ -17,7 +17,7 @@ use crate::{ACCENT, BORDER, MUTED, Page, SURFACE, brand, engine::State, theme};
 
 pub const TITLE: &str = "Kitsune Killer — меню трея";
 const WIDTH: f32 = 290.0;
-const HEIGHT: f32 = 390.0;
+const HEIGHT: f32 = 398.0;
 
 pub fn menu_window() -> Window {
     Window::named("tray-menu")
@@ -228,6 +228,7 @@ pub fn show(ui: &mut Ui<'_>, state: Option<&State>, closing: bool) -> Option<Act
     let connected = state.is_some_and(is_connected);
     let mut action = None;
     ui.scroll()
+        .scrollbar(Scrollbar::Never)
         .fill()
         .bg(SURFACE)
         .border(1, BORDER)
