@@ -1,7 +1,7 @@
 use std::{mem::size_of, ptr::null_mut, sync::mpsc};
 
 use cpui::{
-    Appearance, Color, IconName, Options, Scrollbar, Ui, Waker, Window,
+    Appearance, Color, IconName, Options, Scrollbar, Theme, Ui, Waker, Window,
     raw_window_handle::{HasWindowHandle, RawWindowHandle},
 };
 use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
@@ -16,8 +16,8 @@ use windows_sys::Win32::{
 use crate::{ACCENT, BORDER, MUTED, Page, SURFACE, brand, engine::State, theme};
 
 pub const TITLE: &str = "Kitsune Killer — меню трея";
-const WIDTH: f32 = 290.0;
-const HEIGHT: f32 = 398.0;
+const WIDTH: f32 = 224.0;
+const HEIGHT: f32 = 256.0;
 
 pub fn menu_window() -> Window {
     Window::named("tray-menu")
@@ -158,11 +158,15 @@ fn heading(state: Option<&State>) -> &str {
     }
 }
 
-pub fn options(anchor: POINT) -> Options {
-    let mut menu_theme = theme();
-    menu_theme.row_height = 30.0;
-    menu_theme.control_height = 34.0;
+fn menu_theme() -> Theme {
+    let mut menu_theme = theme().with_font_size(13);
+    menu_theme.row_height = 24.0;
+    menu_theme.control_height = 26.0;
     menu_theme.muted = Color::hex(0x2a2538);
+    menu_theme
+}
+
+pub fn options(anchor: POINT) -> Options {
     Options::new(TITLE)
         .size(WIDTH, HEIGHT)
         .position(anchor.x as f32, anchor.y as f32)
@@ -172,7 +176,7 @@ pub fn options(anchor: POINT) -> Options {
         .skip_taskbar(true)
         .focused(true)
         .appearance(Appearance::Dark)
-        .theme(menu_theme)
+        .theme(menu_theme())
 }
 
 pub fn position(ui: &Ui<'_>, point: POINT) {
@@ -225,6 +229,10 @@ pub fn position(ui: &Ui<'_>, point: POINT) {
 }
 
 pub fn show(ui: &mut Ui<'_>, state: Option<&State>, closing: bool) -> Option<Action> {
+    ui.with_theme(menu_theme(), |ui| contents(ui, state, closing))
+}
+
+fn contents(ui: &mut Ui<'_>, state: Option<&State>, closing: bool) -> Option<Action> {
     let connected = state.is_some_and(is_connected);
     let mut action = None;
     ui.scroll()
@@ -232,16 +240,16 @@ pub fn show(ui: &mut Ui<'_>, state: Option<&State>, closing: bool) -> Option<Act
         .fill()
         .bg(SURFACE)
         .border(1, BORDER)
-        .p(11)
-        .gap(8)
+        .p(7)
+        .gap(4)
         .children(|ui| {
-            ui.row().items_center().gap(10).px(3).py(3).children(|ui| {
-                ui.canvas(35, 35)
-                    .paint(|p| brand::tray_badge(p, 35.0, connected));
-                ui.column().w_fill().gap(3).children(|ui| {
-                    ui.text("Kitsune Killer").font_bold().text_size(15);
+            ui.row().items_center().gap(7).px(2).py(2).children(|ui| {
+                ui.canvas(27, 27)
+                    .paint(|p| brand::tray_badge(p, 27.0, connected));
+                ui.column().w_fill().gap(1).children(|ui| {
+                    ui.text("Kitsune Killer").font_bold().text_size(13);
                     ui.text(heading(state))
-                        .text_size(12)
+                        .text_size(11)
                         .text_color(if connected { ACCENT } else { MUTED });
                 });
             });
@@ -258,7 +266,7 @@ pub fn show(ui: &mut Ui<'_>, state: Option<&State>, closing: bool) -> Option<Act
                 Some(state) if state.proxy.configured => "Включить SSH-прокси",
                 _ => "Настроить SSH-прокси",
             };
-            ui.column().w_fill().gap(5).children(|ui| {
+            ui.column().w_fill().gap(3).children(|ui| {
                 let vpn_button = ui
                     .button(vpn_label)
                     .w_fill()

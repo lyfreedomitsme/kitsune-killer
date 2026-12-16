@@ -1,3 +1,5 @@
+use std::{f32::consts::PI, time::Duration};
+
 use cpui::{App, Bitmap, Color, Context, FillRule, Offscreen, Painter, Path, Rect, Theme, Ui};
 
 const LILAC: Color = Color::hex(0xc5acff);
@@ -62,13 +64,35 @@ pub fn tray_badge(p: &mut Painter<'_>, size: f32, connected: bool) {
     fox(p, (size / 2.0, size / 2.0), size * 0.76, ink);
 }
 
-pub fn emblem(p: &mut Painter<'_>, active: bool) {
+pub fn vpn_emblem(ui: &mut Ui<'_>, active: bool) {
+    let phase = active.then(|| {
+        const PERIOD: f64 = 3.8;
+        ui.request_repaint_after(Duration::from_millis(32));
+        (ui.elapsed().as_secs_f64().rem_euclid(PERIOD) / PERIOD) as f32
+    });
+    ui.canvas(164, 164).paint(|p| emblem(p, active, phase));
+}
+
+fn emblem(p: &mut Painter<'_>, active: bool, phase: Option<f32>) {
     let color = if active { Color::hex(0x8be4b7) } else { LILAC };
     let center = (82.0, 82.0);
-    for (r, opacity) in [(78.0, 0.12), (65.0, 0.18), (52.0, 0.28)] {
-        p.circle(center, r, 1.0, color.alpha(opacity));
-    }
     p.rounded(Rect::new(30.0, 30.0, 104.0, 104.0), 52.0, color.alpha(0.07));
+    if let Some(phase) = phase {
+        p.circle(center, 52.0, 1.0, color.alpha(0.25));
+        p.circle(center, 78.0, 1.0, color.alpha(0.10));
+        for offset in [0.0, 0.5] {
+            let progress = (phase + offset).fract();
+            let radius = 52.0 + 29.0 * progress;
+            // Fade at both ends so the wave disappears before beginning again.
+            let intensity = (progress * PI).sin().powi(2) * (1.0 - 0.55 * progress);
+            p.circle(center, radius, 4.0, color.alpha(0.14 * intensity));
+            p.circle(center, radius, 1.1, color.alpha(0.60 * intensity));
+        }
+    } else {
+        for (radius, opacity) in [(78.0, 0.12), (65.0, 0.18), (52.0, 0.28)] {
+            p.circle(center, radius, 1.0, color.alpha(opacity));
+        }
+    }
     fox(p, center, 75.0, color);
 }
 

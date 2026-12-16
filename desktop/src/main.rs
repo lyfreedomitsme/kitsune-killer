@@ -357,7 +357,7 @@ impl Desktop {
                         }
                     });
                 });
-                ui.canvas(164, 164).paint(|p| brand::emblem(p, vpn.ready));
+                brand::vpn_emblem(ui, vpn.ready);
             });
     }
 
