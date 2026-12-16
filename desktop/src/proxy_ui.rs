@@ -185,7 +185,25 @@ impl Editor {
                 ui.switch(&mut self.base.claude_code, "Claude Code");
                 ui.switch(&mut self.base.codex_cli, "Codex в терминале");
                 ui.switch(&mut self.base.gemini_cli, "Gemini в терминале");
-                ui.switch(&mut self.autostart, "Запускать при входе в Windows");
+            });
+        ui.column()
+            .w_fill()
+            .p(18)
+            .gap(10)
+            .rounded(14)
+            .bg(SURFACE)
+            .border(1, BORDER)
+            .disabled(disabled)
+            .children(|ui| {
+                ui.text("Автозапуск").font_semibold().text_size(17);
+                ui.switch(
+                    &mut self.autostart,
+                    "Запускать Kitsune Killer при входе в Windows",
+                );
+                ui.switch(
+                    &mut self.base.start_proxy_on_launch,
+                    "Включать SSH-прокси при запуске приложения",
+                );
                 if ui.button("Сохранить настройки").primary().clicked() {
                     save = true;
                 }

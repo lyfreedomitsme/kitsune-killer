@@ -19,6 +19,8 @@ permissions:
 jobs:
   build:
     runs-on: windows-latest
+    outputs:
+      version: ${{ steps.package.outputs.version }}
     steps:
       - uses: actions/checkout@v6
         with:
@@ -34,7 +36,11 @@ jobs:
           New-Item -ItemType Directory -Force out | Out-Null
           Copy-Item desktop/target/release/kitsune-killer.exe out/KitsuneKiller.exe
       - name: Package
+        id: package
         run: |
+          $version = (Get-Item out/KitsuneKiller.exe).VersionInfo.ProductVersion
+          if ($version -notmatch '^\d+\.\d+\.\d+$') { throw "Invalid product version: $version" }
+          "version=$version" >> $env:GITHUB_OUTPUT
           Copy-Item windows/KITSUNE.txt out/README.txt
           Compress-Archive -Path out/KitsuneKiller.exe,out/README.txt -DestinationPath KitsuneKiller-Windows.zip -CompressionLevel Optimal
           (Get-FileHash KitsuneKiller-Windows.zip).Hash + "  KitsuneKiller-Windows.zip" | Set-Content SHA256.txt -Encoding ascii
@@ -58,6 +64,7 @@ jobs:
       - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.build.outputs.version }}
         run: |
-          $tag = "windows-$env:GITHUB_RUN_NUMBER-$env:GITHUB_RUN_ATTEMPT"
-          gh release create $tag KitsuneKiller-Windows.zip SHA256.txt --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --latest --title "Kitsune Killer · Windows x64 · $tag" --notes "Распакуйте архив целиком и запустите KitsuneKiller.exe. Для обновления сначала выйдите из старой версии через меню значка у часов."
+          gh release create "v$env:VERSION" KitsuneKiller-Windows.zip SHA256.txt --repo $env:GITHUB_REPOSITORY --target $env:GITHUB_SHA --latest --title "Kitsune Killer $env:VERSION для Windows" --notes "Распакуйте архив целиком и запустите KitsuneKiller.exe. Для обновления сначала выйдите из старой версии через меню значка у часов."
+          exit $LASTEXITCODE

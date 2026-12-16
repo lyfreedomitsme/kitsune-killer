@@ -141,6 +141,7 @@ pub struct ProxyConfig {
     pub pac_port: u16,
     pub domains: Vec<String>,
     pub seen_defaults: Option<Vec<String>>,
+    pub start_proxy_on_launch: bool,
     pub claude_code: bool,
     #[serde(rename = "CodexCLI")]
     pub codex_cli: bool,
@@ -160,6 +161,7 @@ impl Default for ProxyConfig {
             pac_port: 8889,
             domains: DEFAULT_DOMAINS.iter().map(|name| (*name).into()).collect(),
             seen_defaults: None,
+            start_proxy_on_launch: false,
             claude_code: true,
             codex_cli: true,
             gemini_cli: true,
@@ -282,13 +284,17 @@ mod tests {
         };
         let original = r#"{"Host":"example.com","SshPort":2244,"CodexCLI":false,"GeminiCLI":true,"Domains":["example.com","bad\"script"],"SeenDefaults":["claude.ai"]}"#;
         fs::write(paths.data.join("config.json"), original)?;
-        let first = ProxyConfig::load(&paths)?;
+        let mut first = ProxyConfig::load(&paths)?;
         assert_eq!(first.ssh_port, 2244);
+        assert!(!first.start_proxy_on_launch);
         assert!(!first.codex_cli && first.gemini_cli);
         assert!(!first.domains.iter().any(|name| name == "claude.ai"));
         assert!(first.pac().contains("\"example.com\""));
         assert!(!first.pac().contains("bad"));
+        first.start_proxy_on_launch = true;
+        first.save(&paths)?;
         let second = ProxyConfig::load(&paths)?;
+        assert!(second.start_proxy_on_launch);
         assert_eq!(first.domains, second.domains);
         Ok(())
     }

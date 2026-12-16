@@ -243,6 +243,12 @@ async fn run(
         vpn: state.files.idle(None),
         proxy: Proxy::idle(&state.config, &state.paths, None),
     }));
+    if state.config.start_proxy_on_launch
+        && let Err(error) = state.start_proxy()
+    {
+        state.paths.log(format!("Автозапуск SSH-прокси: {error:#}"));
+        state.report.failure(error);
+    }
     while let Some(command) = commands.recv().await {
         if matches!(command, Command::Quit) {
             break;
@@ -358,11 +364,12 @@ impl Controller {
                 self.send_config();
             }
             Command::Journal => self.report.emit(Event::Journal(self.paths.journal()?)),
-            Command::Admin { config, action } => {
+            Command::Admin { mut config, action } => {
                 if self.admin.as_ref().is_some_and(|job| !job.is_finished()) {
                     return Ok(());
                 }
                 config.validate()?;
+                config.start_proxy_on_launch = self.config.start_proxy_on_launch;
                 if matches!(action, ssh::Action::DisablePassword) {
                     anyhow::ensure!(
                         self.checked_admin.as_ref() == Some(&admin_identity(&config)),
