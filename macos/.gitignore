@@ -1,0 +1,10 @@
+/target/
+/dist/
+.DS_Store
+*.pem
+*.key
+*.conf
+*.json
+tunnel_rsa*
+known_hosts*
+__pycache__/

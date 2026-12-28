@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleName</key><string>Kitsune Killer</string>
+  <key>CFBundleDisplayName</key><string>Kitsune Killer</string>
+  <key>CFBundleIdentifier</key><string>io.github.lyfreedomitsme.kitsune-killer</string>
+  <key>CFBundleExecutable</key><string>KitsuneKiller</string>
+  <key>CFBundleIconFile</key><string>fox.icns</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>1.6.4</string>
+  <key>CFBundleVersion</key><string>4</string>
+  <key>LSMinimumSystemVersion</key><string>13.0</string>
+  <key>NSHighResolutionCapable</key><true/>
+  <key>NSPrincipalClass</key><string>NSApplication</string>
+  <key>NSDownloadsFolderUsageDescription</key><string>Для чтения выбранной конфигурации SSH и профиля Kitsune.</string>
+  <key>NSDocumentsFolderUsageDescription</key><string>Для чтения выбранных файлов подключения.</string>
+  <key>NSDesktopFolderUsageDescription</key><string>Для чтения выбранных файлов подключения.</string>
+</dict>
+</plist>
