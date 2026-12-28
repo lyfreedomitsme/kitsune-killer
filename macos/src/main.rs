@@ -162,10 +162,13 @@ impl Desktop {
         );
         self.log.truncate(100);
     }
+    fn ready_to_quit(&self) -> bool {
+        self.closing && !self.setup.busy() && self.links.iter().all(|l| l.stop.is_none())
+    }
     fn shutdown(&mut self) {
+        self.hide = false;
         if self.setup.busy() {
-            self.alert = "Дождитесь завершения настройки SSH перед выходом.".into();
-            return;
+            self.alert = "Приложение закроется после завершения настройки SSH.".into();
         }
         self.closing = true;
         for l in &self.links {
@@ -548,22 +551,14 @@ impl Desktop {
     }
 }
 impl App for Desktop {
-    fn close_requested(&mut self, window: Window) -> bool {
-        if self.closing {
-            return false;
-        }
-        if window == Window::MAIN && self.tray.is_some() {
-            self.hide = true;
-            if let Some(w) = &self.wake {
-                w.wake()
-            }
-        } else {
-            self.shutdown()
-        }
-        false
+    // CPUI routes both macOS Quit and window close here. Only the explicit
+    // Hide button should leave sessions running in the menu bar.
+    fn close_requested(&mut self, _window: Window) -> bool {
+        self.shutdown();
+        self.ready_to_quit()
     }
     fn update(&mut self, app: &mut AppControl<'_>) {
-        if self.setup.poll(&mut self.files) {
+        if self.setup.poll(&mut self.files) && !self.closing {
             self.page = 2;
             self.links[1] = Link::default();
             self.sync_menu();
@@ -586,10 +581,12 @@ impl App for Desktop {
         if std::mem::take(&mut self.hide) {
             app.hide_window(Window::MAIN)
         }
-        let mut show = self
-            .instance
-            .as_ref()
-            .is_some_and(|inst| inst.activations().count() > 0);
+        let mut show = app.reopened()
+            || (self.closing && self.setup.busy() && !app.is_window_visible(Window::MAIN))
+            || self
+                .instance
+                .as_ref()
+                .is_some_and(|inst| inst.activations().count() > 0);
         let events: Vec<_> = self
             .tray
             .as_ref()
@@ -623,7 +620,7 @@ impl App for Desktop {
         if show {
             app.focus_window(Window::MAIN);
         }
-        if self.closing && self.links.iter().all(|l| l.stop.is_none()) {
+        if self.ready_to_quit() {
             app.quit()
         }
     }
@@ -699,6 +696,15 @@ impl App for Desktop {
                         });
                     }
                     ui.separator();
+                    if self.tray.is_some()
+                        && !self.closing
+                        && ui.button("Скрыть").ghost().w_fill().clicked()
+                    {
+                        self.hide = true;
+                        if let Some(w) = &self.wake {
+                            w.wake();
+                        }
+                    }
                     if ui
                         .button(if self.closing {
                             "Завершение…"
@@ -787,4 +793,28 @@ fn renders_views() {
             std::fs::write(PathBuf::from(dir).join(format!("{i}.rgb")), data).unwrap();
         }
     }
+}
+
+#[test]
+fn quit_exits_idle_even_after_hide() {
+    let mut desktop = Desktop::new(None, Files::default());
+    desktop.hide = true;
+    assert!(desktop.close_requested(Window::MAIN));
+    assert!(!desktop.hide);
+}
+
+#[test]
+fn quit_waits_for_both_sessions() {
+    let mut desktop = Desktop::new(None, Files::default());
+    for link in &mut desktop.links {
+        link.stop = Some(Arc::new(AtomicBool::new(false)));
+    }
+    assert!(!desktop.close_requested(Window::MAIN));
+    for link in &desktop.links {
+        assert!(link.stop.as_ref().unwrap().load(Ordering::Acquire));
+    }
+    desktop.links[0].stop = None;
+    assert!(!desktop.close_requested(Window::MAIN));
+    desktop.links[1].stop = None;
+    assert!(desktop.ready_to_quit());
 }
