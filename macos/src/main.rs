@@ -1,8 +1,10 @@
 mod brand;
 mod config;
+mod routing;
 mod session;
 mod setup;
 mod ssh;
+mod terminal;
 use config::{Files, ITEMS, LOOPBACK};
 use cpui::{
     App, AppControl, Appearance, Bitmap, ButtonVariant, Color, FileDialog, Gradient, IconName,
@@ -92,6 +94,7 @@ const NAMES: [&str; 2] = ["Kitsune VPN", "SSH-прокси"];
 #[derive(Default)]
 struct Link {
     stop: Option<Arc<AtomicBool>>,
+    refresh: Arc<AtomicBool>,
     ready: bool,
     status: String,
     failed: bool,
@@ -110,7 +113,9 @@ struct Desktop {
     tray: Option<Tray>,
     wake: Option<Waker>,
     closing: bool,
+    start_proxy: bool,
     hide: bool,
+    terminal: bool,
     alert: String,
 }
 impl Desktop {
@@ -129,7 +134,9 @@ impl Desktop {
             tray: None,
             wake: None,
             closing: false,
+            start_proxy: false,
             hide: false,
+            terminal: terminal::installed(),
             alert: String::new(),
         }
     }
@@ -204,6 +211,7 @@ impl Desktop {
             ..Default::default()
         };
         self.sync_menu();
+        let refresh = self.links[i].refresh.clone();
         let tx = self.tx.clone();
         let files = self.files.clone();
         thread::spawn(move || {
@@ -211,7 +219,9 @@ impl Desktop {
                 let _ = tx.send(Message(i, text.into(), ready, done, failed));
                 w.wake();
             };
-            let result = session::run(&files, i, test, &flag, |s, r| send(s, r, false, false));
+            let result = session::run(&files, i, test, &flag, &refresh, |s, r| {
+                send(s, r, false, false)
+            });
             match result {
                 Err(e)
                     if !flag.load(Ordering::Acquire)
@@ -270,10 +280,16 @@ impl Desktop {
             {
                 self.toggle(i, false)
             }
+            if i == 1 && busy && !self.closing && ui.button("Проверить сейчас").outline().clicked()
+            {
+                self.links[i].refresh.store(true, Ordering::Release);
+                ui.toast("Проверяем SSH и правила сайтов");
+            }
             if home && complete && ui.button("Параметры").link().clicked() {
                 self.page = i + 1;
             }
             if !home
+                && !(busy && i == 1)
                 && ui
                     .button("Проверить файлы")
                     .outline()
@@ -299,7 +315,7 @@ impl Desktop {
         };
         ui.text(info)
             .w_fill()
-            .text_color(if l.failed {
+            .text_color(if l.failed || l.status.starts_with("Частично") {
                 WARNING
             } else if l.ready {
                 SUCCESS
@@ -541,12 +557,19 @@ impl Desktop {
         {
             ui.column().w_fill().gap(8).children(|ui|{
  ui.text(format!("{}   •   Домены в PAC: {}",c.url(),c.clean_domains().len())).mono();
- ui.text("Системный прокси не меняется. Укажите PAC в приложении или настройках сети.").muted();
+ ui.text("Правила сайтов применяются на время подключения. Проверка выхода каждые 30 с.").muted();
  ui.row().gap(8).children(|ui|{
  if ui.button("Копировать PAC").outline().clicked(){ui.copy_text(c.pac_url());ui.toast("Адрес PAC скопирован");}
  if ui.button("Команда для Терминала").outline().clicked(){
  ui.copy_text(format!("export HTTP_PROXY={0} HTTPS_PROXY={0} http_proxy={0} https_proxy={0} NO_PROXY=localhost,127.0.0.1,::1 no_proxy=localhost,127.0.0.1,::1",c.url()));ui.toast("Команда скопирована");}
- });});
+ });
+                if ui.button(if self.terminal {"Убрать интеграцию из ~/.zshrc"}else{"Добавить Claude, Codex и Gemini в ~/.zshrc"}).small().link().clicked(){
+                    match terminal::toggle(){
+                        Ok(())=>{self.terminal=terminal::installed();ui.toast("Откройте новое окно Терминала");}
+                        Err(e)=>self.alert=e.to_string()
+                    }
+                }
+            });
         }
     }
 }
@@ -577,6 +600,9 @@ impl App for Desktop {
                 self.tray = Some(t);
                 self.sync_menu();
             }
+        }
+        if std::mem::take(&mut self.start_proxy) {
+            self.toggle(1, false);
         }
         if std::mem::take(&mut self.hide) {
             app.hide_window(Window::MAIN)
@@ -611,7 +637,13 @@ impl App for Desktop {
             if done {
                 l.stop = None
             }
-            self.push(format!("{}    {s}", NAMES[i]));
+            // The exit IP belongs on the live card, not in the session log.
+            let entry = if let Some((title, _)) = s.split_once(" · Выход ") {
+                title
+            } else {
+                &s
+            };
+            self.push(format!("{}    {entry}", NAMES[i]));
             self.sync_menu();
             if failed {
                 show = true;
@@ -685,6 +717,8 @@ impl App for Desktop {
                                 if i == 0 { "VPN" } else { "SSH" },
                                 if l.ready {
                                     "активен"
+                                } else if l.status.starts_with("Частично") {
+                                    "частично"
                                 } else if l.stop.is_some() {
                                     "ожидание"
                                 } else {
@@ -756,6 +790,12 @@ fn run_app() -> anyhow::Result<()> {
         Acquired::Forwarded => return Ok(()),
     };
     let mut app = Desktop::new(Some(instance), Files::load().unwrap_or_default());
+    if app.files.complete(1)
+        && (std::env::args().nth(1).as_deref() == Some("--connect-proxy")
+            || app.files.proxy().is_ok_and(|c| c.start_proxy_on_launch))
+    {
+        app.start_proxy = true;
+    }
     if let Err(e) = config::engine() {
         app.alert = e.to_string()
     }

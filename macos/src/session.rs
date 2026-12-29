@@ -14,10 +14,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-fn quote(s: &str) -> String {
+pub(crate) fn quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', "'\"'\"'"))
 }
-const ADMIN: &str = r#"on run argv
+pub(crate) const ADMIN: &str = r#"on run argv
 with timeout of 604800 seconds
 do shell script (item 1 of argv) with administrator privileges
 end timeout
@@ -145,7 +145,18 @@ fn serve(mut s: TcpStream, pac: &str, port: u16) -> Result<()> {
         line.eq_ignore_ascii_case(&format!("host: 127.0.0.1:{port}"))
             || line.eq_ignore_ascii_case(&format!("host: localhost:{port}"))
     });
-    if !local || !request.starts_with("GET /proxy.pac HTTP/1.") {
+    let valid = request
+        .lines()
+        .next()
+        .and_then(|line| line.strip_prefix("GET "))
+        .and_then(|line| line.split_once(" HTTP/1."))
+        .is_some_and(|(path, _)| {
+            path == "/proxy.pac"
+                || path.strip_prefix("/proxy.pac?v=").is_some_and(|v| {
+                    v.len() == 36 && v.bytes().all(|b| b.is_ascii_hexdigit() || b == b'-')
+                })
+        });
+    if !local || !valid {
         s.write_all(b"HTTP/1.1 404 Not Found\r\nConnection: close\r\nContent-Length: 0\r\n\r\n")?
     } else {
         write!(
@@ -162,6 +173,7 @@ pub fn run(
     mode: usize,
     check_only: bool,
     stop: &AtomicBool,
+    refresh: &AtomicBool,
     report: impl Fn(&str, bool),
 ) -> Result<()> {
     report("Проверка файлов…", false);
@@ -185,27 +197,172 @@ pub fn run(
     if let Some(c) = &p.proxy {
         let listener = TcpListener::bind(("127.0.0.1", c.pac_port)).context("Порт PAC занят.")?;
         listener.set_nonblocking(true)?;
-        let pac = c.pac();
-        report("SSH подключён. PAC доступен локально.", true);
-        while !stop.load(Ordering::Acquire) {
-            ensure!(
-                relay.child.try_wait()?.is_none(),
-                "Соединение с прокси прервано."
-            );
-            match listener.accept() {
-                Ok((s, _)) => {
-                    let _ = serve(s, &pac, c.pac_port);
+        report(
+            "SSH подключён. Подтвердите автоматическую настройку в macOS.",
+            false,
+        );
+        let mut route = crate::routing::Route::start(c, p.tmp.path());
+        let pac = route.pac.clone();
+        let port = c.pac_port;
+        let (end, exit) = std::sync::mpsc::channel::<()>();
+        let server = thread::spawn(move || {
+            while matches!(exit.try_recv(), Err(std::sync::mpsc::TryRecvError::Empty)) {
+                match listener.accept() {
+                    Ok((s, _)) => {
+                        let _ = serve(s, &pac, port);
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
+                        thread::sleep(Duration::from_millis(40))
+                    }
+                    Err(_) => return,
                 }
-                Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {
-                    thread::sleep(Duration::from_millis(120))
-                }
-                Err(_) => bail!("Локальный PAC недоступен."),
             }
-        }
-        Ok(())
+        });
+        let cli = if cfg!(test) {
+            Ok(None)
+        } else {
+            crate::terminal::Session::start(c).map(Some)
+        };
+        let result = watch_proxy(&p, relay, stop, &report, &mut route, &server, refresh);
+        drop(cli);
+        drop(route);
+        drop(end);
+        let _ = server.join();
+        result
     } else {
         vpn(&p, &mut relay, stop, &report)
     }
+}
+
+fn watch_proxy(
+    p: &Prepared,
+    mut relay: Relay,
+    stop: &AtomicBool,
+    report: &impl Fn(&str, bool),
+    route: &mut crate::routing::Route,
+    server: &thread::JoinHandle<()>,
+    refresh: &AtomicBool,
+) -> Result<()> {
+    let c = p.proxy.as_ref().unwrap();
+    // The test fixture serves an echo socket. It must not change system settings
+    // or contact an external diagnostic service.
+    if cfg!(test) {
+        report("Проверка локального туннеля", true);
+    }
+    let mut next = Instant::now();
+    let mut last = String::new();
+    let mut last_result = None;
+    let (send, recv) = std::sync::mpsc::channel();
+    let mut running = false;
+    let wants_cli = c.codex_cli || c.gemini_cli || c.claude_code;
+    let mut cli_ok = false;
+    let mut applied = false;
+    let mut poll = Instant::now();
+    let mut started = Instant::now();
+    while !stop.load(Ordering::Acquire) {
+        ensure!(!server.is_finished(), "Локальный PAC недоступен.");
+        if relay.child.try_wait()?.is_some() {
+            let mut delay = 3;
+            loop {
+                report(&format!("SSH прерван. Повтор через {delay} с…"), false);
+                for _ in 0..delay * 10 {
+                    if stop.load(Ordering::Acquire) {
+                        return Ok(());
+                    }
+                    thread::sleep(Duration::from_millis(100));
+                }
+                if let Ok(new) = p.start(stop) {
+                    relay = new;
+                    break;
+                }
+                delay = (delay * 2).min(60);
+            }
+            last.clear();
+            last_result = None;
+            next = Instant::now();
+            started = next;
+            while recv.try_recv().is_ok() {}
+            running = false;
+            report("SSH восстановлен. Проверка выхода…", false);
+        }
+        if !cfg!(test) {
+            if refresh.swap(false, Ordering::AcqRel) {
+                next = Instant::now();
+                poll = next;
+                last_result = None;
+                last.clear();
+                report("SSH подключён. Проверяем выход и правила сайтов…", false);
+            }
+            if Instant::now() >= poll {
+                cli_ok = !wants_cli || crate::terminal::active(c);
+                applied = route.applied();
+                poll = Instant::now() + Duration::from_secs(if applied { 3 } else { 1 });
+            }
+            if !running && Instant::now() >= next {
+                running = true;
+                let tx = send.clone();
+                let proxy = c.url();
+                let url = route.url.clone();
+                let expected = route.pac.clone();
+                let epoch = started;
+                thread::spawn(move || {
+                    let served = Command::new("/usr/bin/curl")
+                        .args(["-q", "--noproxy", "*", "-fsS", "--max-time", "2", &url])
+                        .output()
+                        .is_ok_and(|o| o.status.success() && o.stdout == expected.as_bytes());
+                    let (ok, info) =
+                        crate::routing::probe("https://claude.ai/cdn-cgi/trace", &proxy);
+                    let _ = tx.send((epoch, served, ok, info));
+                });
+            }
+            if let Ok((epoch, served, ok, info)) = recv.try_recv()
+                && epoch == started
+            {
+                running = false;
+                last_result = Some((served, ok, info));
+                next = Instant::now() + Duration::from_secs(30);
+            }
+            if let Some((served, ok, info)) = &last_result {
+                let ready = *served && *ok && applied && cli_ok;
+                let detail = if !served {
+                    "PAC недоступен.".to_owned()
+                } else if applied && !cli_ok {
+                    "PAC активен. Проверьте интеграцию Терминала в параметрах.".into()
+                } else if applied {
+                    format!(
+                        "Сайтов в PAC: {} · Правила активны{}",
+                        c.clean_domains().len(),
+                        if wants_cli {
+                            " · Терминал настроен"
+                        } else {
+                            ""
+                        }
+                    )
+                } else if !route.problem.is_empty() {
+                    route.problem.clone()
+                } else if started.elapsed() < Duration::from_secs(15) {
+                    "Подтвердите настройку PAC в macOS.".into()
+                } else {
+                    "Системный PAC не активен. Проверьте другой VPN или запрос macOS.".into()
+                };
+                let summary = format!(
+                    "{} · {info}\n{detail}",
+                    if ready {
+                        "Прокси работает"
+                    } else {
+                        "Частично подключён"
+                    }
+                );
+                if last != summary {
+                    report(&summary, ready);
+                    last = summary;
+                }
+            }
+        }
+        thread::sleep(Duration::from_millis(150));
+    }
+    report("Восстановление настроек сети…", false);
+    Ok(())
 }
 
 #[cfg(test)]
@@ -321,11 +478,18 @@ fn offline_loopback() -> Result<()> {
     thread::scope(|scope| -> Result<()> {
         let (tx, rx) = std::sync::mpsc::channel();
         let job = scope.spawn(|| {
-            run(&f, 1, false, &flag, move |_, ok| {
-                if ok {
-                    let _ = tx.send(());
-                }
-            })
+            run(
+                &f,
+                1,
+                false,
+                &flag,
+                &AtomicBool::new(false),
+                move |_, ok| {
+                    if ok {
+                        let _ = tx.send(());
+                    }
+                },
+            )
         });
         let res = (|| -> Result<()> {
             rx.recv_timeout(Duration::from_secs(30))?;
@@ -334,7 +498,7 @@ fn offline_loopback() -> Result<()> {
             s.set_read_timeout(Some(Duration::from_secs(4)))?;
             write!(
                 s,
-                "GET /proxy.pac HTTP/1.1\r\nHost: 127.0.0.1:{}\r\n\r\n",
+                "GET /proxy.pac?v=ee234012-4a1f-441e-ad45-4a008beef103 HTTP/1.1\r\nHost: 127.0.0.1:{}\r\n\r\n",
                 cfg.pac_port
             )?;
             let mut data = String::new();
