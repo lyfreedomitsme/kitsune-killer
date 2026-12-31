@@ -1,10 +1,14 @@
 [package]
 name = "kitsune-killer-macos"
-version = "1.6.6"
+version = "1.6.7"
 edition = "2024"
 publish = false
 
 [dependencies]
+objc2 = "0.5.3"
+objc2-foundation = "0.2.2"
+objc2-app-kit = { version = "0.2.2", features = ["NSApplication", "NSButton", "NSControl", "NSView", "NSWindow"] }
+idna = "1"
 anyhow = "1"
 cpui = "=0.3.0"
 cpui-desktop = "=0.3.0"

@@ -50,6 +50,8 @@ pub struct ProxyConfig {
     pub remote_port: u16,
     pub pac_port: u16,
     pub domains: Vec<String>,
+    #[serde(skip)]
+    pub rules_path: Option<PathBuf>,
     pub seen_defaults: Option<Vec<String>>,
     pub start_proxy_on_launch: bool,
     pub claude_code: bool,
@@ -69,7 +71,12 @@ impl Default for ProxyConfig {
             local_port: 8888,
             remote_port: 8888,
             pac_port: 8889,
-            domains: DEFAULT_DOMAINS.iter().map(|name| (*name).into()).collect(),
+            domains: DEFAULT_DOMAINS
+                .iter()
+                .chain(crate::sites::YOUTUBE)
+                .map(|name| (*name).into())
+                .collect(),
+            rules_path: None,
             seen_defaults: None,
             start_proxy_on_launch: false,
             claude_code: true,
@@ -129,12 +136,25 @@ impl ProxyConfig {
         format!("http://127.0.0.1:{}/proxy.pac", self.pac_port)
     }
     pub fn pac(&self) -> String {
-        let domains = serde_json::to_string(&self.clean_domains()).expect("strings serialize");
+        let names = self.clean_domains();
+        let domains = serde_json::to_string(&names).expect("strings serialize");
+        // A broad Google rule must not turn Gemini back on.
+        let excluded = crate::sites::GEMINI
+            .iter()
+            .filter(|d| d.ends_with(".google.com") && !names.iter().any(|n| n == **d))
+            .collect::<Vec<_>>();
+        let excluded = serde_json::to_string(&excluded).expect("strings serialize");
         format!(
             r#"function FindProxyForURL(url, host) {{
   var domains = {domains};
-  host = host.toLowerCase();
+  host = host.toLowerCase().replace(/\.$/, "");
+  var excluded = {excluded};
+  var skipGoogle = false;
+  for (var j = 0; j < excluded.length; j++) {{
+    if (host === excluded[j] || dnsDomainIs(host, "." + excluded[j])) skipGoogle = true;
+  }}
   for (var i = 0; i < domains.length; i++) {{
+    if (skipGoogle && domains[i] === "google.com") continue;
     if (host === domains[i] || dnsDomainIs(host, "." + domains[i])) {{
       return "PROXY 127.0.0.1:{}";
     }}
@@ -192,6 +212,11 @@ impl Files {
         self.paths[range].iter().all(|p| p.is_file())
     }
     pub fn proxy(&self) -> Result<ProxyConfig> {
+        let mut c = self.proxy_source()?;
+        crate::sites::load(&mut c, &self.paths[4])?;
+        Ok(c)
+    }
+    pub fn proxy_source(&self) -> Result<ProxyConfig> {
         let mut c: ProxyConfig = serde_json::from_slice(&read(&self.paths[4])?)
             .map_err(|_| anyhow::anyhow!("Проверьте config.json прокси."))?;
         c.host = c.host.trim().to_owned();

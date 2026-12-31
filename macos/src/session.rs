@@ -389,7 +389,7 @@ fn watch_proxy(
     server: &thread::JoinHandle<()>,
     refresh: &AtomicBool,
 ) -> Result<()> {
-    let c = p.proxy.as_ref().unwrap();
+    let c = &mut p.proxy.as_ref().unwrap().clone();
     // The test fixture serves an echo socket. It must not change system settings
     // or contact an external diagnostic service.
     if cfg!(test) {
@@ -400,7 +400,7 @@ fn watch_proxy(
     let mut last_result = None;
     let (send, recv) = std::sync::mpsc::channel();
     let mut running = false;
-    let wants_cli = c.codex_cli || c.gemini_cli || c.claude_code;
+    let mut wants_cli = c.codex_cli || c.gemini_cli || c.claude_code;
     let mut cli_ok = false;
     let mut applied = false;
     let mut poll = Instant::now();
@@ -408,14 +408,14 @@ fn watch_proxy(
     let mut failures = 0;
     let mut last_applied = None;
     let mut allow_repair = Instant::now();
-    let start_cli = || {
+    let start_cli = |c: &ProxyConfig| {
         if cfg!(test) {
             None
         } else {
             crate::terminal::Session::start(c).ok()
         }
     };
-    let mut cli = start_cli();
+    let mut cli = start_cli(c);
     if !cfg!(test) {
         configure_route(route, c, stop, refresh, report)?;
         started = Instant::now();
@@ -436,7 +436,7 @@ fn watch_proxy(
                     "SSH прерван."
                 },
             )?;
-            cli = start_cli();
+            cli = start_cli(c);
             failures = 0;
             last.clear();
             last_result = None;
@@ -448,7 +448,32 @@ fn watch_proxy(
         }
         if !cfg!(test) {
             let manual = refresh.swap(false, Ordering::AcqRel);
-            if manual {
+            let mut changed_sites = false;
+            if crate::sites::take_changes() || manual {
+                let mut updated = c.clone();
+                match crate::sites::reload(&mut updated) {
+                    Ok(true) => {
+                        let mut after = updated.clean_domains();
+                        let mut before = c.clean_domains();
+                        before.sort_unstable();
+                        after.sort_unstable();
+                        changed_sites = after != before;
+                        let changed_cli =
+                            (updated.claude_code, updated.codex_cli, updated.gemini_cli)
+                                != (c.claude_code, c.codex_cli, c.gemini_cli);
+                        *c = updated;
+                        if changed_cli {
+                            drop(cli.take());
+                            cli = start_cli(c);
+                            wants_cli = c.codex_cli || c.gemini_cli || c.claude_code;
+                        }
+                    }
+                    Ok(false) => (),
+                    Err(e) => {
+                        report(&format!("Не удалось обновить правила. {e}"), false);
+                        continue;
+                    }
+                }
                 next = Instant::now();
                 poll = next;
                 last_result = None;
@@ -461,9 +486,10 @@ fn watch_proxy(
                 // Recreate a previously working overlay after a network change.
                 // Never loop on a cancelled prompt or overwrite another PAC.
                 let now = Instant::now();
-                if applied {
+                if applied && !changed_sites {
                     last_applied = Some(now);
-                } else if (manual && (last_applied.is_some() || route.inactive()))
+                } else if changed_sites
+                    || (manual && (last_applied.is_some() || route.inactive()))
                     || (now >= allow_repair
                         && last_applied
                             .is_some_and(|t| now.duration_since(t) >= Duration::from_secs(6)))
@@ -473,7 +499,8 @@ fn watch_proxy(
                         false,
                     );
                     configure_route(route, c, stop, refresh, report)?;
-                    last_applied = None;
+                    applied = route.applied();
+                    last_applied = applied.then(Instant::now);
                     allow_repair = now + Duration::from_secs(60);
                     started = Instant::now();
                     next = started;

@@ -1,8 +1,10 @@
 mod brand;
+mod close_button;
 mod config;
 mod routing;
 mod session;
 mod setup;
+mod sites;
 mod ssh;
 mod terminal;
 use config::{Files, ITEMS, LOOPBACK};
@@ -102,6 +104,9 @@ struct Link {
 struct Message(usize, String, bool, bool, bool);
 struct Desktop {
     setup: setup::Form,
+    sites: Option<sites::Rules>,
+    site_error: String,
+    close_action: Option<objc2::rc::Retained<close_button::HideAction>>,
     files: Files,
     page: usize,
     advanced: bool,
@@ -124,6 +129,9 @@ impl Desktop {
         let (tx, rx) = mpsc::channel();
         Self {
             setup: setup::Form::new(&files),
+            sites: None,
+            site_error: String::new(),
+            close_action: None,
             files,
             page: 0,
             advanced: false,
@@ -252,6 +260,8 @@ impl Desktop {
             return;
         }
         if index == 4 {
+            self.sites = None;
+            self.site_error.clear();
             self.setup = setup::Form::new(&self.files);
             self.setup.import = true;
         }
@@ -391,6 +401,129 @@ impl Desktop {
                 });
                 self.buttons(ui, 1, true);
             });
+    }
+    fn site_rules(&mut self, ui: &mut Ui<'_>) {
+        page_heading(
+            ui,
+            "Сайты и CLI",
+            "Выберите, что направлять через SSH-прокси.",
+        );
+        if self.sites.is_none() {
+            match self.files.proxy() {
+                Ok(c) => self.sites = Some(sites::Rules::from_proxy(&c)),
+                Err(e) => {
+                    ui.text(if self.files.paths[4].as_os_str().is_empty() {
+                        "Сначала настройте SSH-прокси.".into()
+                    } else {
+                        e.to_string()
+                    })
+                    .text_color(WARNING);
+                    if ui.button("Настроить SSH-прокси").clicked() {
+                        self.page = 2;
+                    }
+                    return;
+                }
+            }
+        }
+        let editor = self.sites.as_mut().unwrap();
+        ui.column()
+            .w_fill()
+            .p(16)
+            .gap(13)
+            .rounded(14)
+            .bg(SURFACE)
+            .border(1, BORDER)
+            .children(|ui| {
+                ui.text("Сайты в браузере").font_semibold().text_size(16);
+                for (states, groups) in editor.groups.chunks_mut(3).zip(sites::GROUPS.chunks(3)) {
+                    ui.row().w_fill().gap(10).children(|ui| {
+                        for (state, (label, names)) in states.iter_mut().zip(groups) {
+                            ui.column().w_fill().children(|ui| {
+                                ui.switch(state, label).tooltip(names.join(", "));
+                            });
+                        }
+                    });
+                }
+            });
+        ui.column().w_fill().gap(8).children(|ui| {
+            ui.text("Свои сайты").font_semibold().text_size(16);
+            ui.text("По одному домену или ссылке на строку. Поддомены включаются автоматически.")
+                .muted()
+                .text_size(13);
+            ui.textarea(&mut editor.custom)
+                .w_fill()
+                .h(80)
+                .placeholder("example.com");
+        });
+        ui.column()
+            .w_fill()
+            .p(16)
+            .gap(12)
+            .rounded(14)
+            .bg(SURFACE)
+            .border(1, BORDER)
+            .children(|ui| {
+                ui.text("Команды в Терминале").font_semibold().text_size(16);
+                ui.row().w_fill().gap(10).children(|ui| {
+                    for (idx, name) in ["Claude Code", "Codex", "Gemini CLI"].iter().enumerate() {
+                        ui.column().w_fill().children(|ui| {
+                            ui.switch(&mut editor.cli[idx], *name);
+                        });
+                    }
+                });
+                if !self.terminal
+                    && ui
+                        .button("Включить интеграцию zsh")
+                        .small()
+                        .link()
+                        .clicked()
+                {
+                    match terminal::toggle() {
+                        Ok(()) => {
+                            self.terminal = terminal::installed();
+                            ui.toast("Откройте новое окно Терминала");
+                        }
+                        Err(e) => self.site_error = e.to_string(),
+                    }
+                }
+            });
+        if !self.site_error.is_empty() {
+            ui.text(&self.site_error).text_color(WARNING);
+        }
+        let busy = self.links[1].stop.is_some();
+        ui.row().items_center().w_fill().gap(12).children(|ui| {
+            if ui
+                .button(if busy {
+                    "Сохранить и применить"
+                } else {
+                    "Сохранить"
+                })
+                .disabled(self.closing || self.setup.busy())
+                .clicked()
+            {
+                match self.files.proxy().and_then(|c| editor.save_for(&c)) {
+                    Ok(saved) => {
+                        *editor = saved;
+                        self.site_error.clear();
+                        if busy {
+                            ui.toast("Правила сохранены. Для сайтов macOS может запросить пароль.");
+                        } else {
+                            ui.toast("Правила сохранены");
+                        }
+                    }
+                    Err(e) => self.site_error = e.to_string(),
+                }
+            }
+            if ui.button("Отменить правки").outline().clicked() {
+                match self.files.proxy() {
+                    Ok(c) => {
+                        *editor = sites::Rules::from_proxy(&c);
+                        self.site_error.clear();
+                    }
+                    Err(e) => self.site_error = e.to_string(),
+                }
+            }
+        });
     }
     fn settings(&mut self, ui: &mut Ui<'_>, i: usize) {
         ui.row()
@@ -576,14 +709,18 @@ impl Desktop {
     }
 }
 impl App for Desktop {
-    // CPUI routes both macOS Quit and window close here. Only the explicit
-    // Hide button should leave sessions running in the menu bar.
+    // The titlebar button is handled separately by AppKit.
     fn close_requested(&mut self, _window: Window) -> bool {
         self.shutdown();
         self.ready_to_quit()
     }
     fn update(&mut self, app: &mut AppControl<'_>) {
+        if self.close_action.is_none() {
+            self.close_action = close_button::HideAction::install(app.waker());
+        }
         if self.setup.poll(&mut self.files) && !self.closing {
+            self.sites = None;
+            self.site_error.clear();
             self.page = 2;
             self.links[1] = Link::default();
             self.sync_menu();
@@ -608,6 +745,14 @@ impl App for Desktop {
         }
         if std::mem::take(&mut self.start_proxy) {
             self.toggle(1, false);
+        }
+        if self
+            .close_action
+            .as_ref()
+            .is_some_and(|action| action.take_request())
+            && !self.closing
+        {
+            self.hide = true;
         }
         if std::mem::take(&mut self.hide) {
             app.hide_window(Window::MAIN)
@@ -696,6 +841,7 @@ impl App for Desktop {
                     let old = selected;
                     for (i, label, ic) in [
                         (0, "Подключения", IconName::Home),
+                        (4, "Сайты и CLI", IconName::Globe),
                         (1, "Настройки", IconName::Settings),
                         (3, "Журнал", IconName::List),
                     ] {
@@ -766,6 +912,7 @@ impl App for Desktop {
                 match self.page {
                     0 => self.home(ui),
                     1 | 2 => self.settings(ui, self.page - 1),
+                    4 => self.site_rules(ui),
                     _ => {
                         page_heading(
                             ui,
@@ -819,7 +966,9 @@ fn main() {
 #[test]
 fn renders_views() {
     let mut app = Desktop::new(None, Files::default());
-    for i in 0..4 {
+    app.sites = Some(sites::Rules::from_proxy(&config::ProxyConfig::default()));
+    app.terminal = true;
+    for i in 0..5 {
         app.page = i;
         let mut target = cpui::Offscreen::new_transparent(WIDTH, HEIGHT, 1.0).unwrap();
         let mut ctx = cpui::Context::new(theme());

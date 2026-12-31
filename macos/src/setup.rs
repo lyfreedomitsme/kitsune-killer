@@ -340,7 +340,7 @@ pub struct Form {
 }
 impl Form {
     pub fn new(files: &Files) -> Self {
-        let c = files.proxy().unwrap_or_default();
+        let c = files.proxy_source().unwrap_or_default();
         Self {
             port: c.ssh_port.to_string(),
             remote: c.remote_port.to_string(),
