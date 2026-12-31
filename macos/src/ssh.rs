@@ -195,6 +195,47 @@ fn known(src: &Path, dst: &Path) -> Result<()> {
     );
     atomic_write(dst, &data)
 }
+#[derive(Debug)]
+pub(crate) struct NetworkError(pub &'static str);
+impl std::fmt::Display for NetworkError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.0)
+    }
+}
+impl std::error::Error for NetworkError {}
+
+fn startup_error(line: &str) -> Option<anyhow::Error> {
+    let line = line.to_ascii_lowercase();
+    let message = if line.contains("permission denied")
+        || line.contains("load key ")
+        || line.contains("signing failed")
+    {
+        "SSH не принял ключ. Проверьте файл ключа и ssh-agent."
+    } else if line.contains("host key verification failed")
+        || line.contains("remote host identification has changed")
+        || line.contains("no matching host key")
+    {
+        "Не подтверждён ключ SSH-сервера. Проверьте known_hosts."
+    } else if line.contains("address already in use") {
+        "Локальный порт занят."
+    } else if line.contains("timed out")
+        || line.contains("timeout,")
+        || line.contains("operation timeout")
+    {
+        return Some(NetworkError("Сервер SSH не ответил вовремя.").into());
+    } else if line.contains("connection refused") {
+        return Some(NetworkError("Сервер отклонил соединение.").into());
+    } else if line.contains("could not resolve hostname")
+        || line.contains("network is unreachable")
+        || line.contains("no route to host")
+    {
+        return Some(NetworkError("Сеть или адрес SSH недоступны.").into());
+    } else {
+        return None;
+    };
+    Some(anyhow::anyhow!(message))
+}
+
 fn pinned(label: &str, pin: &str, lines: &[u8]) -> Result<String> {
     for line in String::from_utf8_lossy(lines)
         .lines()
@@ -208,7 +249,7 @@ fn pinned(label: &str, pin: &str, lines: &[u8]) -> Result<String> {
             return Ok(format!("{label} {alg} {encoded}\n"));
         }
     }
-    bail!("Не удалось подтвердить ключ прокси. Проверьте сеть и known_hosts.json.")
+    bail!("Ключ прокси не совпал с known_hosts.json. Подключение остановлено.")
 }
 fn proxy_conf(
     files: &Files,
@@ -234,15 +275,35 @@ fn proxy_conf(
             "Неверный отпечаток прокси."
         );
         if online {
-            let result = Command::new("/usr/bin/ssh-keyscan")
-                .args(["-T", "6", "-p", &c.ssh_port.to_string(), &c.host])
-                .output()?;
             let label = if c.ssh_port == 22 {
                 c.host.clone()
             } else {
                 format!("[{}]:{}", c.host, c.ssh_port)
             };
-            atomic_write(&out, pinned(&label, pin, &result.stdout)?.as_bytes())?;
+            // Each algorithm opens a separate unauthenticated connection.
+            // Try the usual Windows pin first to avoid a burst of connections.
+            let mut keys = Vec::new();
+            for algorithms in ["ed25519", "ecdsa,rsa"] {
+                let scan = Command::new("/usr/bin/ssh-keyscan")
+                    .args([
+                        "-T",
+                        "6",
+                        "-t",
+                        algorithms,
+                        "-p",
+                        &c.ssh_port.to_string(),
+                        &c.host,
+                    ])
+                    .output()?;
+                keys.extend(scan.stdout);
+                if pinned(&label, pin, &keys).is_ok() {
+                    break;
+                }
+            }
+            if keys.is_empty() {
+                bail!(NetworkError("Сервер прокси не прислал ключ SSH."));
+            }
+            atomic_write(&out, pinned(&label, pin, &keys)?.as_bytes())?;
         }
     } else {
         known(&files.paths[6], &out)?
@@ -386,28 +447,19 @@ impl Prepared {
         let stderr = relay.child.stderr.take().unwrap();
         let (tx, rx) = mpsc::channel();
         thread::spawn(move || {
-            let mut reason = "SSH завершился. Проверьте сервер, ключ и ssh-agent.";
+            let mut reason = NetworkError("SSH-соединение прервано.").into();
             let mut stream = BufReader::new(stderr);
             for line in stream.by_ref().lines().map_while(Result::ok) {
                 if line.contains(&marker) {
                     let _ = tx.send(Ok(()));
                     break;
                 }
-                if line.contains("Permission denied") {
-                    reason = "SSH отклонил ключ. Проверьте ssh-agent.";
-                }
-                if line.contains("Host key verification failed") {
-                    reason = "Не подтверждён ключ SSH-сервера. Проверьте known_hosts.";
-                }
-                if line.contains("Connection refused") {
-                    reason = "Сервер отклонил соединение.";
-                }
-                if line.contains("Address already in use") {
-                    reason = "Локальный порт занят.";
+                if let Some(error) = startup_error(&line) {
+                    reason = error;
                 }
             }
             let _ = std::io::copy(&mut stream, &mut std::io::sink());
-            let _ = tx.send(Err(anyhow::anyhow!(reason)));
+            let _ = tx.send(Err(reason));
         });
         let until = Instant::now() + Duration::from_secs(40);
         loop {
@@ -416,7 +468,10 @@ impl Prepared {
                 result?;
                 return Ok(relay);
             }
-            ensure!(Instant::now() < until, "Время ожидания SSH истекло.");
+            ensure!(
+                Instant::now() < until,
+                NetworkError("Время ожидания SSH истекло.")
+            );
         }
     }
 }
@@ -441,6 +496,25 @@ mod tests {
             )
             .unwrap();
             assert!(vpn_conf(&f, dir.path()).is_err());
+        }
+    }
+    #[test]
+    fn retry_only_network_errors() {
+        for msg in [
+            "Connection timed out",
+            "Operation timed out",
+            "Connection refused",
+            "No route to host",
+        ] {
+            assert!(startup_error(msg).unwrap().is::<NetworkError>());
+        }
+        for msg in [
+            "Host key verification failed",
+            "Permission denied (publickey)",
+            "Address already in use",
+            "Load key abc: invalid format",
+        ] {
+            assert!(!startup_error(msg).unwrap().is::<NetworkError>());
         }
     }
     #[test]

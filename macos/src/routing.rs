@@ -65,27 +65,21 @@ fn rules(c: &ProxyConfig, d: &str) -> Result<String> {
     Ok(c.pac().replace("return \"DIRECT\";", &format!("if (url.indexOf(\"https:\") === 0) return \"{https}\";\n  if (url.indexOf(\"http:\") === 0) return \"{http}\";\n  return \"DIRECT\";")))
 }
 pub struct Route {
-    pub pac: String,
+    pub pac: std::sync::Arc<std::sync::RwLock<String>>,
     pub url: String,
     pub problem: String,
     child: Option<Child>,
     marker: PathBuf,
 }
 impl Route {
-    pub fn start(c: &ProxyConfig, tmp: &std::path::Path) -> Self {
-        let mut r = Self {
-            pac: c.pac(),
+    pub fn new(c: &ProxyConfig, tmp: &std::path::Path) -> Self {
+        Self {
+            pac: std::sync::Arc::new(std::sync::RwLock::new(c.pac())),
             url: c.pac_url(),
             problem: String::new(),
             child: None,
             marker: tmp.join("route-active"),
-        };
-        if !cfg!(test)
-            && let Err(e) = r.install(c)
-        {
-            r.problem = e.to_string();
         }
-        r
     }
     fn install(&mut self, c: &ProxyConfig) -> Result<()> {
         let state = query("State:/Network/Global/IPv4")?;
@@ -108,7 +102,9 @@ impl Route {
             hash(dynamic.as_bytes())
         };
         let system = query("")?;
-        self.pac = rules(c, &system)?;
+        let rules = rules(c, &system)?;
+        *self.pac.write().unwrap() = rules;
+        self.marker.set_file_name(format!("route-{token}"));
         self.url = format!("{}?v={token}", c.pac_url());
         atomic_write(&self.marker, b"1")?;
         let args = [
@@ -126,13 +122,36 @@ impl Route {
         );
         self.child = Some(
             Command::new("/usr/bin/osascript")
-                .args(["-e", ADMIN, &command])
+                .args([
+                    "-e",
+                    ADMIN,
+                    &command,
+                    "Kitsune Killer — временные правила SSH-прокси",
+                ])
                 .stdin(Stdio::null())
                 .stdout(Stdio::null())
                 .stderr(Stdio::null())
                 .spawn()?,
         );
         Ok(())
+    }
+    pub fn configure(&mut self, c: &ProxyConfig) {
+        self.uninstall();
+        self.problem.clear();
+        if let Err(e) = self.install(c) {
+            self.problem = e.to_string();
+        }
+    }
+    pub fn cancel_pending(&mut self) {
+        let _ = fs::remove_file(&self.marker);
+        if let Some(child) = self.child.as_mut() {
+            let _ = child.kill();
+        }
+        self.uninstall();
+        self.problem = "Не подтверждены правила прокси. Нажмите «Проверить сейчас».".into();
+    }
+    pub fn inactive(&self) -> bool {
+        self.child.is_none()
     }
     pub fn applied(&mut self) -> bool {
         if self.child.is_none() {
@@ -147,7 +166,7 @@ impl Route {
             .flatten()
             .is_some()
         {
-            self.problem = "macOS не применила PAC. Проверьте разрешение или другой VPN.".into();
+            self.problem = "macOS не применила PAC. Для повтора нажмите «Проверить сейчас».".into();
             self.child = None;
             return false;
         }
@@ -160,6 +179,11 @@ impl Route {
 }
 impl Drop for Route {
     fn drop(&mut self) {
+        self.uninstall();
+    }
+}
+impl Route {
+    fn uninstall(&mut self) {
         let _ = fs::remove_file(&self.marker);
         if let Some(mut child) = self.child.take() {
             for _ in 0..30 {
@@ -175,7 +199,7 @@ impl Drop for Route {
     }
 }
 
-pub fn probe(url: &str, proxy: &str) -> (bool, String) {
+pub fn probe(url: &str, proxy: &str) -> (bool, String, bool) {
     let out = Command::new("/usr/bin/curl")
         .args([
             "-q",
@@ -188,16 +212,29 @@ pub fn probe(url: &str, proxy: &str) -> (bool, String) {
             "8",
             "--max-filesize",
             "16384",
+            "--write-out",
+            "\n%{http_connect}",
             url,
         ])
         .output();
-    if let Ok(o) = out
-        && o.status.success()
-    {
+    if let Ok(o) = out {
         let body = String::from_utf8_lossy(&o.stdout);
-        return trace(&body);
+        let (payload, status) = body.rsplit_once('\n').unwrap_or_default();
+        // An HTTP answer to CONNECT (even a refusal) means the remote
+        // proxy is alive. A failed web service is not a broken tunnel.
+        if o.status.success() {
+            let (ok, info) = trace(payload);
+            return (ok, info, true);
+        }
+        if status.parse::<u16>().is_ok_and(|v| (100..600).contains(&v)) {
+            return (
+                false,
+                "Прокси ответил, проверка выхода недоступна.".into(),
+                true,
+            );
+        }
     }
-    (false, "Не удалось проверить выход через SSH.".into())
+    (false, "Прокси не ответил на запрос CONNECT.".into(), false)
 }
 fn trace(body: &str) -> (bool, String) {
     let ip = body

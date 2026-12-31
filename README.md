@@ -2,16 +2,18 @@
 
 Клиент для Kitsune VPN и SSH-прокси на Rust. Подключения можно включать независимо. Через SSH можно направлять трафик выбранных сайтов и инструментов разработки.
 
-## Скачать 1.6.5
+## Скачать
 
 | Система | Архив | Настройка |
 | --- | --- | --- |
-| Windows 10 и 11 · x64 | [Скачать для Windows](https://github.com/lyfreedomitsme/kitsune-killer/releases/download/v1.6.5/KitsuneKiller-Windows.zip) | [Инструкция для Windows](windows/KITSUNE.txt) |
-| macOS 13 и новее · Apple Silicon (M-серия, arm64) | [Скачать для Mac](https://github.com/lyfreedomitsme/kitsune-killer/releases/download/v1.6.5/KitsuneKiller-macOS-Apple-Silicon.zip) | [Инструкция для macOS](macos/README.md) |
+| Windows 10 и 11 · x64 · 1.6.5 | [Скачать для Windows](https://github.com/lyfreedomitsme/kitsune-killer/releases/download/v1.6.6/KitsuneKiller-Windows.zip) | [Инструкция для Windows](windows/KITSUNE.txt) |
+| macOS 13 и новее · Apple Silicon (M-серия, arm64) · 1.6.6 | [Скачать для Mac](https://github.com/lyfreedomitsme/kitsune-killer/releases/download/v1.6.6/KitsuneKiller-macOS-Apple-Silicon.zip) | [Инструкция для macOS](macos/README.md) |
 
-[Релиз и контрольные суммы SHA-256](https://github.com/lyfreedomitsme/kitsune-killer/releases/tag/v1.6.5) · [Все версии](https://github.com/lyfreedomitsme/kitsune-killer/releases)
+[Релиз и контрольные суммы SHA-256](https://github.com/lyfreedomitsme/kitsune-killer/releases/tag/v1.6.6) · [Все версии](https://github.com/lyfreedomitsme/kitsune-killer/releases)
 
 ## macOS
+
+В версии 1.6.6 запросы прав при совместном запуске VPN и SSH-прокси появляются по очереди. Исправлены повторное подключение при потере сети и выбор SSH-прокси в RSCode при выключенном Shadowrocket.
 
 1. Распакуйте ZIP и переместите **Kitsune Killer.app** в «Программы». Сборка для Mac с процессором Apple. Intel не поддерживается.
 2. Запустите приложение. Сборка подписана локально без нотариального заверения Apple, поэтому macOS может показать предупреждение. Проверьте источник архива и контрольную сумму перед запуском.

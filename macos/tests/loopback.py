@@ -17,8 +17,14 @@ async def run(root):
     key=asyncssh.generate_private_key('ssh-ed25519')
     server_key=asyncssh.generate_private_key('ssh-ed25519')
     key.write_private_key(root/'tunnel_rsa')
+    sessions=set()
     async def echo(r,w):
-        w.write(await r.read(64));await w.drain();await r.read();w.close()
+        data=await r.read(64)
+        if data==b"cut":
+            for session in list(sessions):session.abort()
+            w.close()
+            return
+        w.write(data);await w.drain();await r.read();w.close()
     dst=await asyncio.start_server(echo,'127.0.0.1',0)
     remote=dst.sockets[0].getsockname()[1]
     authorized=[key.convert_to_public()]
@@ -36,6 +42,11 @@ async def run(root):
         process.stdout.write("Kitsune Killer: сервер готов\n")
         process.exit(0)
     class TestServer(asyncssh.SSHServer):
+        def connection_made(self,conn):
+            self.conn=conn
+            sessions.add(conn)
+            if (root/"offline").exists():conn.abort()
+        def connection_lost(self,exc):sessions.discard(self.conn)
         def begin_auth(self,username):return True
         def public_key_auth_supported(self):return True
         def validate_public_key(self,username,public):return (username=='tunnel' and public in authorized) or (username=='admin' and public in admins)

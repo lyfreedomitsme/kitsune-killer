@@ -114,6 +114,7 @@ struct Desktop {
     wake: Option<Waker>,
     closing: bool,
     start_proxy: bool,
+    start_vpn: bool,
     hide: bool,
     terminal: bool,
     alert: String,
@@ -135,6 +136,7 @@ impl Desktop {
             wake: None,
             closing: false,
             start_proxy: false,
+            start_vpn: false,
             hide: false,
             terminal: terminal::installed(),
             alert: String::new(),
@@ -601,6 +603,9 @@ impl App for Desktop {
                 self.sync_menu();
             }
         }
+        if std::mem::take(&mut self.start_vpn) {
+            self.toggle(0, false);
+        }
         if std::mem::take(&mut self.start_proxy) {
             self.toggle(1, false);
         }
@@ -790,8 +795,10 @@ fn run_app() -> anyhow::Result<()> {
         Acquired::Forwarded => return Ok(()),
     };
     let mut app = Desktop::new(Some(instance), Files::load().unwrap_or_default());
+    let mode = std::env::args().nth(1);
+    app.start_vpn = app.files.complete(0) && mode.as_deref() == Some("--connect-both");
     if app.files.complete(1)
-        && (std::env::args().nth(1).as_deref() == Some("--connect-proxy")
+        && (matches!(mode.as_deref(), Some("--connect-proxy" | "--connect-both"))
             || app.files.proxy().is_ok_and(|c| c.start_proxy_on_launch))
     {
         app.start_proxy = true;

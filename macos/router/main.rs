@@ -58,19 +58,24 @@ fn session() -> Option<(u32, u16)> {
     let port = fields.next()?.parse().ok()?;
     (pid > 1 && port >= 1024 && port != LISTEN).then_some((pid, port))
 }
-fn local_routes(session: Option<(u32, u16)>) -> (Option<u16>, bool) {
-    let port = session.map(|s| s.1).unwrap_or(8888);
-    let list = output(
+// Darwin lsof returns status 1 when even one requested endpoint is absent.
+// Query each listener independently so one disabled VPN cannot hide the other.
+fn listeners(port: u16) -> String {
+    output(
         "/usr/sbin/lsof",
         &[
             "-nP",
             &format!("-iTCP@127.0.0.1:{port}"),
-            "-iTCP@127.0.0.1:1082",
             "-sTCP:LISTEN",
             "-FpcRn",
         ],
     )
-    .unwrap_or_default();
+    .unwrap_or_default()
+}
+
+fn local_routes(session: Option<(u32, u16)>) -> (Option<u16>, bool) {
+    let port = session.map(|s| s.1).unwrap_or(8888);
+    let list = format!("{}\n{}", listeners(port), listeners(1082));
     let (mut name, mut parent, mut pid) = ("", "", "");
     let (mut ssh, mut shadow) = (None, false);
     for line in list.lines().filter(|l| !l.is_empty()) {
@@ -345,6 +350,20 @@ mod tests {
     use super::*;
     fn socket() -> TcpListener {
         TcpListener::bind(("127.0.0.1", 0)).unwrap()
+    }
+    #[test]
+    fn single_listener_visible() {
+        let active = socket();
+        let other = socket();
+        let port = active.local_addr().unwrap().port();
+        let missing = other.local_addr().unwrap().port();
+        drop(other);
+        assert!(listeners(missing).is_empty());
+        assert!(
+            listeners(port)
+                .lines()
+                .any(|l| l == format!("n127.0.0.1:{port}"))
+        );
     }
     #[test]
     fn system_loopback() {
